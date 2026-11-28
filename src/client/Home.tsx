@@ -458,7 +458,7 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
                 <div className="revision-main">
                   <div className="revision-head">
                     <strong>{row.subjectName}</strong>
-                    <span className="revision-status" style={{ background: row.status === 'behind' ? '#b25b3a' : row.status === 'watch' ? '#c98a2b' : '#3f6b52' }}>
+                    <span className={`health-chip is-${row.status}`}>
                       {row.status}
                     </span>
                   </div>

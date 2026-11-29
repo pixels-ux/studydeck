@@ -3640,12 +3640,16 @@ export function createApp(
         daysToExam,
         mistakes,
       })
-      const status = subjectStatus({
+      // The score is what makes the label agree with Subject health. The sheet
+      // only has three statuses, so a steady subject reads as a watch.
+      const verdict = subjectStatus({
         chaptersLeft,
         overdue: overdueTasks,
         daysToExam,
         mistakes,
+        score,
       })
+      const status = verdict === 'steady' ? 'watch' : verdict
       // The same pace the Subject health page quotes, at half an hour a
       // chapter, with a floor so a near-empty list still gets attention.
       const revisionHoursPerWeek = studyHoursPerWeek(chaptersLeft, daysToExam)

@@ -76,7 +76,12 @@ test('the revision sheet and the Subject health page rank subjects in the same o
   const sheetResponse = await call(app, `/api/revision-sheet?today=${today}`)
   expect(sheetResponse.status).toBe(200)
   const sheet = (await sheetResponse.json()) as {
-    rows: { subjectId: string; subjectName: string; score: number }[]
+    rows: {
+      subjectId: string
+      subjectName: string
+      score: number
+      status: string
+    }[]
   }
 
   const healthOrder = health.map((row) => row.subject.id)
@@ -97,4 +102,10 @@ test('the revision sheet and the Subject health page rank subjects in the same o
   expect(sheet.rows.map((row) => row.score)).toEqual(
     health.map((row) => row.score),
   )
+  // The labels agree too, with steady collapsed to the sheet's watch.
+  expect(sheet.rows.map((row) => row.status)).toEqual(
+    health.map((row) => (row.status === 'steady' ? 'watch' : row.status)),
+  )
+  expect(health[0]!.status).toBe('behind')
+  expect(sheet.rows[0]!.status).toBe('behind')
 })

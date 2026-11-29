@@ -58,18 +58,19 @@ export function paceLabel(row: RevisionSheetRow): string | null {
     return 'no chapters ticked recently'
   }
   const pace = `${row.tickedPerWeek} a week`
-  // The date is the concrete answer; the exam verdict explains it.
+  // The date is the concrete answer; early or late says it against the exam
+  // date already on the same line.
   const lands = row.projectedFinishDate
-    ? `done around ${fmtDate(row.projectedFinishDate)}`
+    ? `lands ${fmtDate(row.projectedFinishDate)}`
     : `${weeksText(row.projectedWeeksLeft)} to finish`
   if (typeof row.daysToExam !== 'number') return `${pace}, ${lands}`
   const margin = row.weeksUntil - row.projectedWeeksLeft
   const verdict =
     margin >= 0.5
-      ? `${weeksText(margin)} before the exam`
+      ? `${weeksText(margin)} early`
       : margin <= -0.5
-        ? `${weeksText(-margin)} after the exam`
-        : 'just in time for the exam'
+        ? `${weeksText(-margin)} late`
+        : 'just in time'
   return `${pace}, ${lands}, ${verdict}`
 }
 

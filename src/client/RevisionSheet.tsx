@@ -183,7 +183,7 @@ export default function RevisionSheet({
                   <span className="health-note">
                     {chaptersLabel(row)} · {examLabel(row)}
                     {row.revisionHoursPerWeek > 0
-                      ? ` · ${row.revisionHoursPerWeek}h a week`
+                      ? ` · needs ${row.revisionHoursPerWeek}h a week`
                       : ''}
                     {row.overdueTasks > 0
                       ? ` · ${row.overdueTasks} overdue task${

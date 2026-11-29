@@ -89,7 +89,7 @@ test('the pace line says when the chapters land against the exam', () => {
   // Nine chapters at one a week against three weeks left: six weeks late.
   expect(
     paceLabel(row({ daysToExam: 21, weeksUntil: 3, projectedWeeksLeft: 9 })),
-  ).toBe(`1 a week, done around ${shore}, 6 weeks after the exam`)
+  ).toBe(`1 a week, lands ${shore}, 6 weeks late`)
   // Eight chapters at 2.5 a week against ten weeks: comfortably early.
   expect(
     paceLabel(
@@ -101,7 +101,7 @@ test('the pace line says when the chapters land against the exam', () => {
         projectedWeeksLeft: 3.2,
       }),
     ),
-  ).toBe(`2.5 a week, done around ${shore}, 6.8 weeks before the exam`)
+  ).toBe(`2.5 a week, lands ${shore}, 6.8 weeks early`)
   // A tenth of a week either way still counts as on time.
   expect(
     paceLabel(
@@ -112,11 +112,11 @@ test('the pace line says when the chapters land against the exam', () => {
         projectedWeeksLeft: 3,
       }),
     ),
-  ).toBe(`3 a week, done around ${shore}, just in time for the exam`)
+  ).toBe(`3 a week, lands ${shore}, just in time`)
   // No exam date: the landing date is the whole answer.
   expect(
     paceLabel(row({ tickedPerWeek: 2, projectedWeeksLeft: 4.5 })),
-  ).toBe(`2 a week, done around ${shore}`)
+  ).toBe(`2 a week, lands ${shore}`)
   // Without a landing date the weeks still carry the projection.
   expect(
     paceLabel(
@@ -190,7 +190,7 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   expect(sheetScience.chaptersLeft).toBe(science.length - 4)
   expect(sheetScience.projectedWeeksLeft).toBe(6.4)
   expect(sheetScience.projectedFinishDate).toBe(landsOn(today, 6.4))
-  expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
+  expect(paceLabel(sheetScience)!.endsWith('weeks late')).toBe(true)
 
   // English: nine chapters in four weeks is 2.3 a week; the old tick is
   // ignored but still proves the subject has history to project from.
@@ -202,7 +202,7 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   expect(sheetEnglish.chaptersLeft).toBe(english.length - 10)
   expect(sheetEnglish.projectedWeeksLeft).toBe(3.5)
   expect(sheetEnglish.projectedFinishDate).toBe(landsOn(today, 3.5))
-  expect(paceLabel(sheetEnglish)!.endsWith('before the exam')).toBe(true)
+  expect(paceLabel(sheetEnglish)!.endsWith('weeks early')).toBe(true)
 
   // The sheet's own pace is the same count, divided by the same weeks.
   expect(sheet.pace).toEqual({
@@ -248,7 +248,7 @@ test('a subject started this week gets no pace projection', async () => {
   expect(sheetEnglish.projectedFinishDate).toBe(
     landsOn(today, english.length - 2),
   )
-  expect(paceLabel(sheetEnglish)!.endsWith('after the exam')).toBe(true)
+  expect(paceLabel(sheetEnglish)!.endsWith('weeks late')).toBe(true)
 
   // The sheet-wide pace uses the same two weeks, so it is 4 over 2, not over 4.
   expect(sheet.pace).toEqual({
@@ -282,7 +282,7 @@ test('the pace divides by the history it trusts, not by the whole window', async
   expect(sheetScience.chaptersLeft).toBe(science.length - 4)
   expect(sheetScience.projectedWeeksLeft).toBe(4.5)
   expect(sheetScience.projectedFinishDate).toBe(landsOn(today, 4.5))
-  expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
+  expect(paceLabel(sheetScience)!.endsWith('weeks late')).toBe(true)
 
   // One subject, one tick history: the sheet's figure is the same two weeks.
   expect(sheet.pace).toEqual({

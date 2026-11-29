@@ -4,6 +4,7 @@ import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
 import {
   behindScore,
   MIN_PACE_HISTORY_DAYS,
+  MIN_PACE_TICKS,
   PACE_WINDOW_DAYS,
   round1,
   studyHoursPerWeek,
@@ -3681,11 +3682,18 @@ export function createApp(
       const tickedRecently = subjectTicks.filter(
         (s) => s.done_at >= paceCutoff,
       ).length
-      const tickedPerWeek = round1(tickedRecently / (PACE_WINDOW_DAYS / 7))
+      // Divide by the history the projection actually trusts, capped at the
+      // window: four chapters over a fortnight is two a week, not one. One
+      // tick is never a pace, however long ago it was.
+      const weeksOfHistory = Math.min(
+        PACE_WINDOW_DAYS / 7,
+        Math.max(1 / 7, paceDays / 7),
+      )
+      const tickedPerWeek = round1(tickedRecently / weeksOfHistory)
       const projectedWeeksLeft =
         paceDays >= MIN_PACE_HISTORY_DAYS &&
-        chaptersLeft > 0 &&
-        tickedPerWeek > 0
+        tickedRecently >= MIN_PACE_TICKS &&
+        chaptersLeft > 0
           ? round1(chaptersLeft / tickedPerWeek)
           : null
       return {

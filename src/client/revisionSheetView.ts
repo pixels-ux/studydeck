@@ -53,6 +53,8 @@ export function paceLabel(row: RevisionSheetRow): string | null {
       return `ticking for ${row.paceDays} day${
         row.paceDays === 1 ? '' : 's'
       }, too early to project`
+    // A single tick over weeks of history says nothing about a rate.
+    if (row.tickedRecently > 0) return 'too few chapters ticked to project'
     return 'no chapters ticked recently'
   }
   const pace = `${row.tickedPerWeek} a week`

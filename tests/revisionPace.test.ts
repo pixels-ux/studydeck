@@ -128,6 +128,17 @@ test('the pace line says whether the tick rate lands before the exam', () => {
       }),
     ),
   ).toBe('ticking for 1 day, too early to project')
+  // Enough history for a pace, but only one chapter ticked in it.
+  expect(
+    paceLabel(
+      row({
+        tickedRecently: 1,
+        tickedPerWeek: 0.5,
+        paceDays: 20,
+        projectedWeeksLeft: null,
+      }),
+    ),
+  ).toBe('too few chapters ticked to project')
 })
 
 test('the sheet projects the pace from the syllabus tick dates', async () => {
@@ -152,14 +163,14 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
   const sheetEnglish = sheet.rows.find((r) => r.subjectId === englishId)!
 
-  // Science: four chapters in four weeks is one a week, and nine left takes
-  // nine weeks against an exam three weeks away.
+  // Science: four chapters over twenty days is 1.4 a week, and nine left takes
+  // 6.4 weeks against an exam three weeks away.
   expect(sheetScience.tickedRecently).toBe(4)
-  expect(sheetScience.tickedPerWeek).toBe(1)
+  expect(sheetScience.tickedPerWeek).toBe(1.4)
   expect(sheetScience.daysToExam).toBe(21)
   expect(sheetScience.weeksUntil).toBe(3)
   expect(sheetScience.chaptersLeft).toBe(science.length - 4)
-  expect(sheetScience.projectedWeeksLeft).toBe(science.length - 4)
+  expect(sheetScience.projectedWeeksLeft).toBe(6.4)
   expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
 
   // English: nine chapters in four weeks is 2.3 a week; the old tick is
@@ -209,6 +220,32 @@ test('a subject started this week gets no pace projection', async () => {
   expect(paceLabel(sheetScience)).toBe('ticking for 1 day, too early to project')
 
   expect(sheetEnglish.paceDays).toBe(MIN_PACE_HISTORY_DAYS)
+  // Two ticks over two weeks is one a week, not two ticks over four weeks.
+  expect(sheetEnglish.tickedPerWeek).toBe(1)
   expect(sheetEnglish.projectedWeeksLeft).not.toBeNull()
   expect(paceLabel(sheetEnglish)!.endsWith('after the exam')).toBe(true)
+})
+
+test('the pace divides by the history it trusts, not by the whole window', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const today = localToday()
+  const science = unitsFor(10, 'Science')
+
+  // Four chapters, one a fortnight ago and three yesterday.
+  const scienceId = await makeSubject(app, 'Science', addDays(today, 21))
+  await tick(db, scienceId, science[0]!, MIN_PACE_HISTORY_DAYS)
+  for (const chapter of science.slice(1, 4)) await tick(db, scienceId, chapter, 1)
+
+  const sheet = await sheetFor(app, today)
+  const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
+
+  // Two weeks of history means four chapters is two a week, so nine left is
+  // 4.5 weeks — not nine weeks from a four-week denominator.
+  expect(sheetScience.paceDays).toBe(MIN_PACE_HISTORY_DAYS)
+  expect(sheetScience.tickedRecently).toBe(4)
+  expect(sheetScience.tickedPerWeek).toBe(2)
+  expect(sheetScience.chaptersLeft).toBe(science.length - 4)
+  expect(sheetScience.projectedWeeksLeft).toBe(4.5)
+  expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
 })

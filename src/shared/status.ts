@@ -20,6 +20,10 @@ export const PACE_WINDOW_DAYS = 28
  * chapter ticked yesterday is not a habit, it is a start. */
 export const MIN_PACE_HISTORY_DAYS = 14
 
+/** One tick divided by any number of weeks is not a pace, so a projection
+ * needs at least this many chapters ticked inside the window. */
+export const MIN_PACE_TICKS = 2
+
 /** With no exam date, a subject is measured against two months of work. */
 const HORIZON_WEEKS = 8
 /** Inside a fortnight, unfinished chapters are an emergency, not a pace. */

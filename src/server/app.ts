@@ -1,7 +1,12 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
-import { subjectStatus } from '../shared/status.ts'
+import {
+  round1,
+  studyHoursPerWeek,
+  subjectStatus,
+  weeksUntil,
+} from '../shared/status.ts'
 import { localToday } from '../shared/today.ts'
 import { REVIEW_RESULTS } from '../shared/review.ts'
 import type {
@@ -3615,8 +3620,7 @@ export function createApp(
         const todayDate = new Date(today)
         daysToExam = Math.round((exam.getTime() - todayDate.getTime()) / 86_400_000)
       }
-      const weeksUntil =
-        daysToExam === null ? 8 : Math.max(0.5, daysToExam / 7)
+      const weeks = weeksUntil(daysToExam)
       // Overdue tasks for this subject.
       const overdueTasks = tasks.results.filter(
         (t) =>
@@ -3634,15 +3638,9 @@ export function createApp(
         daysToExam,
         mistakes,
       })
-      // Recommended study hours per week: roughly chapters left over weeks,
-      // with a floor so a near-empty list still gets attention.
-      let revisionHoursPerWeek = 0
-      if (chaptersLeft > 0 && weeksUntil > 0 && daysToExam !== null && daysToExam > 0) {
-        revisionHoursPerWeek = Math.round(
-          (chaptersLeft / weeksUntil) * 0.5 * 10,
-        ) / 10
-      }
-      if (revisionHoursPerWeek > 0 && revisionHoursPerWeek < 1) revisionHoursPerWeek = 1
+      // The same pace the Subject health page quotes, at half an hour a
+      // chapter, with a floor so a near-empty list still gets attention.
+      const revisionHoursPerWeek = studyHoursPerWeek(chaptersLeft, daysToExam)
       return {
         subjectId: subj.id,
         subjectName: subj.name,
@@ -3651,7 +3649,7 @@ export function createApp(
         chaptersLeft,
         examDate: subj.exam_date || '—',
         daysToExam: daysToExam ?? '—',
-        weeksUntil: Math.round(weeksUntil * 10) / 10,
+        weeksUntil: round1(weeks),
         overdueTasks,
         mistakes,
         status,

@@ -1,5 +1,16 @@
 import { unitsFor } from '../shared/curriculum'
-import { subjectStatus, type SubjectStatus } from '../shared/status'
+import {
+  behindScore,
+  pacePerWeek,
+  round1,
+  subjectStatus,
+  type SubjectStatus,
+  weeksUntil,
+} from '../shared/status'
+
+// The plan, the workload check and the tests have always read these from this
+// module, so they keep coming from here.
+export { behindScore, weeksUntil }
 import type {
   MistakeCount,
   Subject,
@@ -44,45 +55,6 @@ type Weight = {
   overdue: number
   daysToExam: number | null
   mistakes?: number
-}
-
-/** With no exam date, a subject is measured against two months of work. */
-const HORIZON_WEEKS = 8
-/** Inside a fortnight, unfinished chapters are an emergency, not a pace. */
-const SHORT_RUN_DAYS = 14
-/** Half a point for a card answered Again, so a subject that is not sticking
- * gets time even when its chapters are ticked — capped so a run of missed
- * flashcards cannot bury the exam deadline. */
-const MISTAKE_POINTS = 0.5
-const MAX_MISTAKE_POINTS = 2
-
-const round1 = (value: number) => Math.round(value * 10) / 10
-
-/** The weeks a subject has to finish in, never less than half a week. */
-export const weeksUntil = (daysToExam: number | null) =>
-  daysToExam === null ? HORIZON_WEEKS : Math.max(0.5, daysToExam / 7)
-
-/**
- * A chapter a week, late work at double weight, and a flat penalty for
- * chapters still open in the last fortnight before the exam.
- */
-export function behindScore({
-  chaptersLeft,
-  overdue,
-  daysToExam,
-  mistakes = 0,
-}: Weight): number {
-  const crunch =
-    daysToExam !== null && daysToExam <= SHORT_RUN_DAYS && chaptersLeft > 0
-      ? 3
-      : 0
-  const missed = Math.min(
-    MAX_MISTAKE_POINTS,
-    Math.max(0, mistakes) * MISTAKE_POINTS,
-  )
-  return round1(
-    chaptersLeft / weeksUntil(daysToExam) + overdue * 2 + crunch + missed,
-  )
 }
 
 export function healthStatus({
@@ -157,8 +129,7 @@ export function subjectHealth({
       chaptersDone,
       chaptersLeft,
       daysToExam,
-      pacePerWeek:
-        daysToExam === null ? null : round1(chaptersLeft / weeksUntil(daysToExam)),
+      pacePerWeek: pacePerWeek(chaptersLeft, daysToExam),
       overdue: overdue.length,
       openTasks: open.length,
       mistakes: weight.mistakes,

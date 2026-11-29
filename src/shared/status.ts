@@ -1,8 +1,8 @@
 /**
- * The one behind / watch / steady / clear rule, shared by the Subject health
- * page (which weighs a score) and the revision sheet endpoint (which does
- * not). Keeping it here is what stops the two screens disagreeing about the
- * same subject.
+ * The one behind / watch / steady / clear rule and the pace behind it, shared
+ * by the Subject health page (which weighs a score) and the revision sheet
+ * endpoint (which does not). Keeping the horizon, the pace and the rule here
+ * is what stops the two screens disagreeing about the same subject.
  */
 
 export type SubjectStatus = 'behind' | 'watch' | 'steady' | 'clear'
@@ -13,6 +13,35 @@ export type SheetStatus = Exclude<SubjectStatus, 'steady'>
 /** Chapters left inside this many days of the exam are an emergency. */
 export const CRUNCH_DAYS = 7
 
+/** With no exam date, a subject is measured against two months of work. */
+const HORIZON_WEEKS = 8
+/** Inside a fortnight, unfinished chapters are an emergency, not a pace. */
+const SHORT_RUN_DAYS = 14
+/** Half a point for a card answered Again, so a subject that is not sticking
+ * gets time even when its chapters are ticked — capped so a run of missed
+ * flashcards cannot bury the exam deadline. */
+const MISTAKE_POINTS = 0.5
+const MAX_MISTAKE_POINTS = 2
+
+export const round1 = (value: number) => Math.round(value * 10) / 10
+
+/** The weeks a subject has to finish in, never less than half a week. */
+export const weeksUntil = (daysToExam: number | null) =>
+  daysToExam === null ? HORIZON_WEEKS : Math.max(0.5, daysToExam / 7)
+
+/**
+ * Chapters a week to finish before the exam; null without an exam date. Every
+ * screen that quotes a pace reads it from here.
+ */
+export function pacePerWeek(
+  chaptersLeft: number,
+  daysToExam: number | null,
+): number | null {
+  return daysToExam === null
+    ? null
+    : round1(chaptersLeft / weeksUntil(daysToExam))
+}
+
 type Weight = {
   chaptersLeft: number
   overdue: number
@@ -20,6 +49,44 @@ type Weight = {
   daysToExam: number | null
   /** Flashcards whose last answer was Again. */
   mistakes?: number
+}
+
+/**
+ * A chapter a week, late work at double weight, and a flat penalty for
+ * chapters still open in the last fortnight before the exam.
+ */
+export function behindScore({
+  chaptersLeft,
+  overdue,
+  daysToExam,
+  mistakes = 0,
+}: Weight): number {
+  const crunch =
+    daysToExam !== null && daysToExam <= SHORT_RUN_DAYS && chaptersLeft > 0
+      ? 3
+      : 0
+  const missed = Math.min(
+    MAX_MISTAKE_POINTS,
+    Math.max(0, mistakes) * MISTAKE_POINTS,
+  )
+  return round1(
+    chaptersLeft / weeksUntil(daysToExam) + overdue * 2 + crunch + missed,
+  )
+}
+
+/**
+ * The study the sheet recommends: half an hour for each chapter of the pace,
+ * so it rises as the exam nears. No exam, no finished subject or an exam that
+ * has already passed means no recommendation.
+ */
+export function studyHoursPerWeek(
+  chaptersLeft: number,
+  daysToExam: number | null,
+): number {
+  if (chaptersLeft <= 0 || daysToExam === null || daysToExam <= 0) return 0
+  const hours = round1((chaptersLeft / weeksUntil(daysToExam)) * 0.5)
+  // A subject with almost nothing left still deserves the first hour.
+  return hours > 0 && hours < 1 ? 1 : hours
 }
 
 /**

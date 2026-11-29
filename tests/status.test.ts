@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test'
-import { CRUNCH_DAYS, subjectStatus } from '../src/shared/status'
+import {
+  CRUNCH_DAYS,
+  pacePerWeek,
+  studyHoursPerWeek,
+  subjectStatus,
+} from '../src/shared/status'
 
 /** The revision sheet's call: no score, so it never says steady. */
 const sheet = (input: {
@@ -71,4 +76,16 @@ test('late work lifts a subject to watch whatever its score', () => {
   expect(scored(0.5, { overdue: 1 })).toBe('watch')
   // A missed card alone, on a low score, is still steady.
   expect(scored(0.5, { mistakes: 1 })).toBe('steady')
+})
+
+test('the recommended hours are half the pace, and nothing without an exam', () => {
+  // 12 chapters in 6 days is 14 chapters a week, so 7 hours.
+  expect(pacePerWeek(12, 6)).toBe(14)
+  expect(studyHoursPerWeek(12, 6)).toBe(7)
+  // Two chapters over two months is a tiny pace, but still an hour a week.
+  expect(studyHoursPerWeek(2, 60)).toBe(1)
+  // Nothing left, no exam, or an exam already gone means no recommendation.
+  expect(studyHoursPerWeek(0, 6)).toBe(0)
+  expect(studyHoursPerWeek(12, null)).toBe(0)
+  expect(studyHoursPerWeek(12, 0)).toBe(0)
 })

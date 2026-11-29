@@ -1,4 +1,5 @@
 import { unitsFor } from '../shared/curriculum'
+import { subjectStatus, type SubjectStatus } from '../shared/status'
 import type {
   MistakeCount,
   Subject,
@@ -18,7 +19,7 @@ import { daysBetween } from './dates'
  * day by it, so none of them can point at different subjects.
  */
 
-export type HealthStatus = 'behind' | 'watch' | 'steady' | 'clear'
+export type HealthStatus = SubjectStatus
 
 export type SubjectHealth = {
   subject: Subject
@@ -49,7 +50,6 @@ type Weight = {
 const HORIZON_WEEKS = 8
 /** Inside a fortnight, unfinished chapters are an emergency, not a pace. */
 const SHORT_RUN_DAYS = 14
-const CRUNCH_DAYS = 7
 /** Half a point for a card answered Again, so a subject that is not sticking
  * gets time even when its chapters are ticked — capped so a run of missed
  * flashcards cannot bury the exam deadline. */
@@ -92,15 +92,13 @@ export function healthStatus({
   mistakes = 0,
   score,
 }: Weight & { score: number }): HealthStatus {
-  if (!chaptersLeft && !overdue && !mistakes) return 'clear'
-  if (
-    overdue >= 2 ||
-    score >= 4 ||
-    (daysToExam !== null && daysToExam <= CRUNCH_DAYS && chaptersLeft > 0)
-  )
-    return 'behind'
-  if (overdue > 0 || score >= 1.5) return 'watch'
-  return 'steady'
+  return subjectStatus({
+    chaptersLeft,
+    overdue,
+    daysToExam,
+    mistakes,
+    score,
+  })
 }
 
 /** Every subject, furthest behind first. */

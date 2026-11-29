@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
+import { subjectStatus } from '../shared/status.ts'
 import { REVIEW_RESULTS } from '../shared/review.ts'
 import type {
   AiActionInput,
@@ -3620,14 +3621,14 @@ export function createApp(
           t.due_date < today,
       ).length
       const mistakes = mistakesBySubject.get(subj.id) ?? 0
-      // Status mirrors subjectHealth logic.
-      let status: 'clear' | 'watch' | 'behind' = 'clear'
-      if (chaptersLeft > 0 || overdueTasks > 0 || mistakes > 0) {
-        if (overdueTasks >= 2) status = 'behind'
-        else if (daysToExam !== null && daysToExam <= 7 && chaptersLeft > 0) status = 'behind'
-        else if (chaptersLeft === 0 && overdueTasks === 0 && mistakes > 0) status = 'watch'
-        else status = 'watch'
-      }
+      // The same rule the Subject health page uses. The sheet has no score and
+      // no "steady", so a subject is clear, behind or watch.
+      const status = subjectStatus({
+        chaptersLeft,
+        overdue: overdueTasks,
+        daysToExam,
+        mistakes,
+      })
       // Recommended study hours per week: roughly chapters left over weeks,
       // with a floor so a near-empty list still gets attention.
       let revisionHoursPerWeek = 0

@@ -13,6 +13,15 @@ import StudyDesk from './StudyDesk'
 import Syllabus from './Syllabus'
 import Timetable from './Timetable'
 import Work from './Work'
+import {
+  alertPlan,
+  alertsEnabled,
+  askAlerts,
+  notificationPermission,
+  rememberAlerts,
+  sendDailyAlert,
+  waitingOn,
+} from './notifications'
 import { rememberTheme, themeChoice, type ThemeChoice } from './theme'
 import type { SearchHit } from './search'
 import { useWorkspace } from './workspace'
@@ -90,6 +99,9 @@ export default function Shell() {
   const [editing, setEditing] = useState(false)
   const [bookError, setBookError] = useState('')
   const [theme, setTheme] = useState<ThemeChoice>(themeChoice)
+  const [alerts, setAlerts] = useState(
+    () => alertsEnabled() && notificationPermission() === 'granted',
+  )
   const [searchOpen, setSearchOpen] = useState(false)
   const searchButton = useRef<HTMLButtonElement>(null)
   const [focus, setFocus] = useState<SearchFocus | null>(null)
@@ -152,6 +164,30 @@ export default function Shell() {
     const due = data.review.due + data.review.fresh
     document.title = due > 0 ? `(${due}) ${BASE_TITLE}` : BASE_TITLE
   }, [data.review.due, data.review.fresh])
+
+  const toggleAlerts = async () => {
+    if (alerts) {
+      rememberAlerts(false)
+      setAlerts(false)
+      return
+    }
+    const granted = await askAlerts()
+    rememberAlerts(granted)
+    setAlerts(granted)
+  }
+
+  // A desktop alert reaches the student while this tab sits in the background.
+  useEffect(() => {
+    if (!alerts) return
+    const check = () => {
+      const today = todayISO()
+      const { reviews, overdue } = waitingOn(data, today)
+      sendDailyAlert(alertPlan({ reviews, overdue, today }), today)
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    return () => document.removeEventListener('visibilitychange', check)
+  }, [alerts, data])
 
   // ⌘K or Ctrl+K opens the one search box from anywhere.
   useEffect(() => {
@@ -300,6 +336,15 @@ export default function Shell() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className={alerts ? 'rail-mini active' : 'rail-mini'}
+            aria-pressed={alerts}
+            title="One desktop alert a day, when reviews or work are waiting and this tab is in the background"
+            onClick={() => void toggleAlerts()}
+          >
+            {alerts ? 'Alerts on' : 'Enable alerts'}
+          </button>
           <p className="rail-who">On this computer</p>
         </div>
       </aside>

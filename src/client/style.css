@@ -868,6 +868,13 @@ code {
   color: var(--rail-ink);
 }
 
+.rail-mini.active {
+  background: var(--rail-active-bg);
+  border-color: transparent;
+  color: var(--rail-active-ink);
+  font-weight: 550;
+}
+
 .rail-error {
   color: var(--rose);
   font-size: 12px;
@@ -2284,16 +2291,12 @@ code {
   .rail-book-actions {
     flex: none;
   }
+  /* Wraps onto a second row rather than hiding the last tabs off the edge. */
   .rail-nav {
     grid-area: nav;
     flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .rail-nav::-webkit-scrollbar {
-    display: none;
+    flex-wrap: wrap;
+    gap: 4px;
   }
   .rail-link {
     white-space: nowrap;

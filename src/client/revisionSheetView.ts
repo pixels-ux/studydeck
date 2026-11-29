@@ -1,3 +1,4 @@
+import { MIN_PACE_HISTORY_DAYS } from '../shared/status'
 import { fmtDate } from './dates'
 import type { RevisionSheetRow } from './revisionSheet.types'
 
@@ -46,8 +47,14 @@ export function weeksText(weeks: number): string {
  */
 export function paceLabel(row: RevisionSheetRow): string | null {
   if (row.chaptersLeft === 0) return null
-  if (row.projectedWeeksLeft === null)
+  if (row.projectedWeeksLeft === null) {
+    // A subject started days ago has ticks but no habit to project from.
+    if (row.paceDays > 0 && row.paceDays < MIN_PACE_HISTORY_DAYS)
+      return `ticking for ${row.paceDays} day${
+        row.paceDays === 1 ? '' : 's'
+      }, too early to project`
     return 'no chapters ticked recently'
+  }
   const pace = `${row.tickedPerWeek} a week`
   if (typeof row.daysToExam !== 'number')
     return `${pace}, ${weeksText(row.projectedWeeksLeft)} to finish`

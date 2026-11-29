@@ -5,7 +5,7 @@ import { paceLabel } from '../src/client/revisionSheetView'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
 import { unitsFor } from '../src/shared/curriculum'
-import { PACE_WINDOW_DAYS } from '../src/shared/status'
+import { MIN_PACE_HISTORY_DAYS, PACE_WINDOW_DAYS } from '../src/shared/status'
 import { localToday } from '../src/shared/today'
 
 const call = (
@@ -36,9 +36,48 @@ const row = (patch: Partial<RevisionSheetRow>): RevisionSheetRow => ({
   revisionHoursPerWeek: 2,
   tickedRecently: 4,
   tickedPerWeek: 1,
+  paceDays: 28,
   projectedWeeksLeft: 9,
   ...patch,
 })
+
+const sheetFor = async (app: ReturnType<typeof createApp>, today: string) => {
+  const response = await call(app, `/api/revision-sheet?today=${today}`)
+  expect(response.status).toBe(200)
+  return (await response.json()) as {
+    rows: RevisionSheetRow[]
+    pace: { windowDays: number; ticked: number; perWeek: number }
+  }
+}
+
+/** Inserts a tick with a chosen date, keeping the subject's owner. */
+const tick = (
+  db: ReturnType<typeof openDatabase>,
+  subjectId: string,
+  chapter: string,
+  daysAgo: number,
+) =>
+  db
+    .prepare(
+      `INSERT OR REPLACE INTO syllabus_progress (owner_sub, subject_id, chapter, done_at)
+       SELECT owner_sub, id, ?, ? FROM subjects WHERE id = ?`,
+    )
+    .bind(chapter, Date.now() - daysAgo * 86_400_000, subjectId)
+    .run()
+
+const makeSubject = async (
+  app: ReturnType<typeof createApp>,
+  name: string,
+  examDate: string,
+) => {
+  const response = await call(app, '/api/subjects', 'POST', {
+    name,
+    color: '#3f6b52',
+    teacher: '',
+    examDate,
+  })
+  return (await response.json()).subject.id as string
+}
 
 test('the pace line says whether the tick rate lands before the exam', () => {
   // Nine chapters at one a week against three weeks left: six weeks late.
@@ -69,18 +108,26 @@ test('the pace line says whether the tick rate lands before the exam', () => {
     ),
   ).toBe('3 a week, just in time for the exam')
   // No exam date: the projection is quoted in weeks, not against a deadline.
-  expect(
-    paceLabel(
-      row({ tickedPerWeek: 2, projectedWeeksLeft: 4.5 }),
-    ),
-  ).toBe('2 a week, 4.5 weeks to finish')
-  // Nothing left to tick, or no ticks at all recently.
+  expect(paceLabel(row({ tickedPerWeek: 2, projectedWeeksLeft: 4.5 }))).toBe(
+    '2 a week, 4.5 weeks to finish',
+  )
+  // Nothing left to tick, no ticks at all, or a subject started this week.
   expect(paceLabel(row({ chaptersLeft: 0, chaptersDone: 13 }))).toBeNull()
   expect(
     paceLabel(
       row({ tickedRecently: 0, tickedPerWeek: 0, projectedWeeksLeft: null }),
     ),
   ).toBe('no chapters ticked recently')
+  expect(
+    paceLabel(
+      row({
+        tickedRecently: 1,
+        tickedPerWeek: 0.3,
+        paceDays: 1,
+        projectedWeeksLeft: null,
+      }),
+    ),
+  ).toBe('ticking for 1 day, too early to project')
 })
 
 test('the sheet projects the pace from the syllabus tick dates', async () => {
@@ -88,44 +135,20 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   const app = createApp(db, {})
   const today = localToday()
 
-  const subject = async (name: string, examDate: string) => {
-    const response = await call(app, '/api/subjects', 'POST', {
-      name,
-      color: '#3f6b52',
-      teacher: '',
-      examDate,
-    })
-    return (await response.json()).subject.id as string
-  }
-
-  // Four weeks back is the window, so a tick yesterday counts and a tick six
-  // weeks ago does not.
-  const tick = async (subjectId: string, chapter: string, daysAgo: number) =>
-    db
-      .prepare(
-        `INSERT OR REPLACE INTO syllabus_progress (owner_sub, subject_id, chapter, done_at)
-         SELECT owner_sub, id, ?, ? FROM subjects WHERE id = ?`,
-      )
-      .bind(chapter, Date.now() - daysAgo * 86_400_000, subjectId)
-      .run()
-
   const science = unitsFor(10, 'Science')
   const english = unitsFor(10, 'English')
 
-  const scienceId = await subject('Science', addDays(today, 21))
-  for (const chapter of science.slice(0, 4)) await tick(scienceId, chapter, 2)
+  const scienceId = await makeSubject(app, 'Science', addDays(today, 21))
+  // Three weeks of history, four chapters ticked inside the pace window.
+  await tick(db, scienceId, science[0]!, 20)
+  for (const chapter of science.slice(1, 4)) await tick(db, scienceId, chapter, 2)
 
-  const englishId = await subject('English', addDays(today, 70))
-  for (const chapter of english.slice(0, 10)) await tick(englishId, chapter, 1)
+  const englishId = await makeSubject(app, 'English', addDays(today, 70))
+  for (const chapter of english.slice(0, 9)) await tick(db, englishId, chapter, 1)
   // Well outside the window, so this tick must not lift the pace.
-  await tick(englishId, english[10]!, 45)
+  await tick(db, englishId, english[9]!, 45)
 
-  const sheetResponse = await call(app, `/api/revision-sheet?today=${today}`)
-  expect(sheetResponse.status).toBe(200)
-  const sheet = (await sheetResponse.json()) as {
-    rows: RevisionSheetRow[]
-    pace: { windowDays: number; ticked: number; perWeek: number }
-  }
+  const sheet = await sheetFor(app, today)
   const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
   const sheetEnglish = sheet.rows.find((r) => r.subjectId === englishId)!
 
@@ -139,15 +162,53 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   expect(sheetScience.projectedWeeksLeft).toBe(science.length - 4)
   expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
 
-  // English: ten chapters in four weeks is 2.5 a week; the old tick is ignored.
-  expect(sheetEnglish.tickedRecently).toBe(10)
-  expect(sheetEnglish.tickedPerWeek).toBe(2.5)
+  // English: nine chapters in four weeks is 2.3 a week; the old tick is
+  // ignored but still proves the subject has history to project from.
+  expect(sheetEnglish.tickedRecently).toBe(9)
+  expect(sheetEnglish.tickedPerWeek).toBe(2.3)
+  expect(sheetEnglish.paceDays).toBe(45)
+  // The old tick is not in the pace window but its chapter is still done, so
+  // eight are left and the pace covers them in under four weeks.
+  expect(sheetEnglish.chaptersLeft).toBe(english.length - 10)
+  expect(sheetEnglish.projectedWeeksLeft).toBe(3.5)
   expect(paceLabel(sheetEnglish)!.endsWith('before the exam')).toBe(true)
 
   // The sheet's own pace is the same count, over the same window.
   expect(sheet.pace).toEqual({
     windowDays: PACE_WINDOW_DAYS,
-    ticked: 14,
-    perWeek: 3.5,
+    ticked: 13,
+    perWeek: 3.3,
   })
+})
+
+test('a subject started this week gets no pace projection', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const today = localToday()
+
+  const science = unitsFor(10, 'Science')
+  const english = unitsFor(10, 'English')
+
+  // One chapter ticked yesterday is a start, not a habit.
+  const scienceId = await makeSubject(app, 'Science', addDays(today, 21))
+  await tick(db, scienceId, science[0]!, 1)
+
+  // Two weeks of history is the point where a projection starts to mean
+  // something, so this subject does get one.
+  const englishId = await makeSubject(app, 'English', addDays(today, 70))
+  await tick(db, englishId, english[0]!, MIN_PACE_HISTORY_DAYS)
+  await tick(db, englishId, english[1]!, 1)
+
+  const sheet = await sheetFor(app, today)
+  const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
+  const sheetEnglish = sheet.rows.find((r) => r.subjectId === englishId)!
+
+  expect(sheetScience.paceDays).toBe(1)
+  expect(sheetScience.tickedRecently).toBe(1)
+  expect(sheetScience.projectedWeeksLeft).toBeNull()
+  expect(paceLabel(sheetScience)).toBe('ticking for 1 day, too early to project')
+
+  expect(sheetEnglish.paceDays).toBe(MIN_PACE_HISTORY_DAYS)
+  expect(sheetEnglish.projectedWeeksLeft).not.toBeNull()
+  expect(paceLabel(sheetEnglish)!.endsWith('after the exam')).toBe(true)
 })

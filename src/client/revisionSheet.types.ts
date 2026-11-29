@@ -17,7 +17,10 @@ export type RevisionSheetRow = {
   tickedRecently: number
   /** Chapters a week the tick dates show, over the pace window. */
   tickedPerWeek: number
-  /** Weeks the chapters left take at that pace, or null at a standstill. */
+  /** Days since the first chapter in this subject was ticked. */
+  paceDays: number
+  /** Weeks the chapters left take at that pace, or null at a standstill or
+   * when the subject is too new to have a habit yet. */
   projectedWeeksLeft: number | null
 }
 

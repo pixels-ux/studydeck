@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
 import {
   behindScore,
+  MIN_PACE_HISTORY_DAYS,
   PACE_WINDOW_DAYS,
   round1,
   studyHoursPerWeek,
@@ -3593,9 +3594,8 @@ export function createApp(
     const today = DATE_PATTERN.test(asked) ? asked : localToday()
     // The window the actual ticking pace is measured over: long enough to
     // survive a quiet week, short enough to show a change in habit.
-    const paceCutoff =
-      new Date(`${today}T00:00:00`).getTime() -
-      (PACE_WINDOW_DAYS - 1) * 86_400_000
+    const todayStart = new Date(`${today}T00:00:00`).getTime()
+    const paceCutoff = todayStart - (PACE_WINDOW_DAYS - 1) * 86_400_000
     // Cards whose last answer was Again, per subject.
     const mistakeRows = await db
       .prepare(`SELECT n.subject_id AS subject_id, COUNT(*) AS cards
@@ -3660,16 +3660,32 @@ export function createApp(
       // chapter, with a floor so a near-empty list still gets attention.
       const revisionHoursPerWeek = studyHoursPerWeek(chaptersLeft, daysToExam)
       // What the tick dates say the pace really is, over the last four weeks,
-      // and how long the chapters left take at that rate.
-      const tickedRecently = syllabus.results.filter(
-        (s) =>
-          s.subject_id === subj.id &&
-          s.done_at >= paceCutoff &&
-          chapters.includes(s.chapter),
+      // and how long the chapters left take at that rate. A subject that has
+      // only just been started has no pace to speak of yet — one chapter
+      // ticked yesterday would read as a very slow habit — so the projection
+      // waits for a fortnight of tick history.
+      const subjectTicks = syllabus.results.filter(
+        (s) => s.subject_id === subj.id && chapters.includes(s.chapter),
+      )
+      const firstTick = subjectTicks.reduce<number | null>(
+        (earliest, s) =>
+          earliest === null || s.done_at < earliest ? s.done_at : earliest,
+        null,
+      )
+      // Measured to now, not to this morning, so a tick yesterday is a day of
+      // history rather than a few hours of it.
+      const paceDays =
+        firstTick === null
+          ? 0
+          : Math.max(0, Math.floor((Date.now() - firstTick) / 86_400_000))
+      const tickedRecently = subjectTicks.filter(
+        (s) => s.done_at >= paceCutoff,
       ).length
       const tickedPerWeek = round1(tickedRecently / (PACE_WINDOW_DAYS / 7))
       const projectedWeeksLeft =
-        chaptersLeft > 0 && tickedPerWeek > 0
+        paceDays >= MIN_PACE_HISTORY_DAYS &&
+        chaptersLeft > 0 &&
+        tickedPerWeek > 0
           ? round1(chaptersLeft / tickedPerWeek)
           : null
       return {
@@ -3688,6 +3704,7 @@ export function createApp(
         revisionHoursPerWeek,
         tickedRecently,
         tickedPerWeek,
+        paceDays,
         projectedWeeksLeft,
       }
     })

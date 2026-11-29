@@ -16,6 +16,10 @@ export const CRUNCH_DAYS = 7
 /** How far back the sheet looks to see the pace the ticks actually show. */
 export const PACE_WINDOW_DAYS = 28
 
+/** A subject needs this much tick history before a pace is projected: one
+ * chapter ticked yesterday is not a habit, it is a start. */
+export const MIN_PACE_HISTORY_DAYS = 14
+
 /** With no exam date, a subject is measured against two months of work. */
 const HORIZON_WEEKS = 8
 /** Inside a fortnight, unfinished chapters are an emergency, not a pace. */

@@ -83,8 +83,10 @@ export function studyHoursPerWeek(
   chaptersLeft: number,
   daysToExam: number | null,
 ): number {
-  if (chaptersLeft <= 0 || daysToExam === null || daysToExam <= 0) return 0
-  const hours = round1((chaptersLeft / weeksUntil(daysToExam)) * 0.5)
+  if (daysToExam === null || daysToExam <= 0) return 0
+  const pace = pacePerWeek(chaptersLeft, daysToExam) ?? 0
+  if (pace <= 0) return 0
+  const hours = round1(pace * 0.5)
   // A subject with almost nothing left still deserves the first hour.
   return hours > 0 && hours < 1 ? 1 : hours
 }

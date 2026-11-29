@@ -2,7 +2,7 @@
  * The timer on Today follows the plan the day check-in already saved, so a
  * study block can be run from the page it was planned on.
  */
-import type { Entry } from '../shared/types'
+import type { Entry, StudySession } from '../shared/types'
 
 /** Tonight's blocks, in the order the evening runs. */
 export function tonightBlocks(entries: Entry[], date: string): Entry[] {
@@ -26,6 +26,43 @@ export function firstSession(
     blocks[0] ??
     null
   )
+}
+
+/**
+ * Seconds the timer has run: what it banked before this run, plus the run in
+ * flight — which stops counting at the moment the countdown ended, so a tab
+ * left open after the bell does not add minutes that were never studied.
+ */
+export function studiedSeconds(
+  {
+    studied,
+    startedAt,
+    endsAt,
+  }: { studied: number; startedAt: number | null; endsAt: number | null },
+  now = Date.now(),
+): number {
+  if (startedAt === null) return Math.max(0, studied)
+  const stoppedAt = endsAt === null ? now : Math.min(now, endsAt)
+  return Math.max(0, studied + Math.max(0, (stoppedAt - startedAt) / 1000))
+}
+
+/** Planned against studied for a set of evenings, both in whole minutes. */
+export function studyTotals(
+  entries: Entry[],
+  sessions: StudySession[],
+  dates: string[],
+): { plannedMin: number; studiedMin: number } {
+  const nights = new Set(dates)
+  const plannedMin = entries
+    .filter(
+      (entry) =>
+        entry.plan === 'intensive' && entry.kind !== 'break' && nights.has(entry.date),
+    )
+    .reduce((sum, entry) => sum + Math.max(0, entry.endMin - entry.startMin), 0)
+  const studiedMin = sessions
+    .filter((session) => nights.has(session.date))
+    .reduce((sum, session) => sum + session.studiedMin, 0)
+  return { plannedMin, studiedMin }
 }
 
 /** A countdown as mm:ss, and h:mm:ss once it passes the hour. */

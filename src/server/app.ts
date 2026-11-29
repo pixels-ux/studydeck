@@ -80,6 +80,7 @@ import {
   mapNotebook,
   mapProfile,
   mapSource,
+  mapStudySession,
   mapSubject,
   mapTask,
   NOTEBOOK_TABLES,
@@ -93,6 +94,7 @@ import {
   type NotebookRow,
   type ProfileRow,
   type SourceRow,
+  type StudySessionRow,
   type SubjectRow,
   type TaskRow,
 } from './db.ts'
@@ -999,6 +1001,7 @@ export function createApp(
       profileRow,
       dayLogs,
       mistakeRows,
+      sessionRows,
     ] = await Promise.all([
       db
         .prepare(
@@ -1072,6 +1075,19 @@ export function createApp(
         )
         .bind(owner)
         .all<{ subject_id: string | null; cards: number }>(),
+      // What the timer ran, joined to the block so a rebuilt evening drops
+      // the rows that no longer belong to anything.
+      db
+        .prepare(
+          `SELECT s.date, s.entry_id, s.subject_id, s.planned_min, s.studied_min, s.updated_at
+           FROM study_sessions s
+           JOIN entries e ON e.id = s.entry_id AND e.owner_sub = s.owner_sub
+           WHERE s.owner_sub = ?
+           ORDER BY s.date DESC, s.entry_id ASC
+           LIMIT 400`,
+        )
+        .bind(owner)
+        .all<StudySessionRow>(),
     ])
     const { provider } = await effectiveProvider(db, env, BASE_OWNER)
     const today = localToday()
@@ -1095,6 +1111,7 @@ export function createApp(
         tickedAt: row.done_at,
       })),
       days: dayLogs.results.map(mapDayLog),
+      sessions: sessionRows.results.map(mapStudySession),
       mistakes: mistakeRows.results.map((row) => ({
         subjectId: row.subject_id,
         cards: row.cards,
@@ -2199,6 +2216,58 @@ export function createApp(
     }
     // Ticking a chapter again restarts its revisit clock.
     return c.json({ subjectId, chapter, done, tickedAt: done ? now : 0 })
+  })
+
+  /**
+   * Records the minutes the session timer ran on one block. The client sends
+   * the total so far, not a delta, so a retry or a reload cannot count the
+   * same minute twice.
+   */
+  app.post('/api/study-sessions', async (c) => {
+    const body = await readBody(c.req.raw)
+    const date = body ? clean(body.date, 10) : ''
+    const entryId = body ? identifier(body.entryId) : null
+    const minutes = body ? whole(body.minutes, 0, 600) : null
+    if (!DATE_PATTERN.test(date) || !entryId || minutes === null)
+      return c.json({ error: 'That study time could not be saved.' }, 400)
+    const owner = c.get('owner')
+    const entry = await db
+      .prepare(
+        'SELECT start_min, end_min, subject_id FROM entries WHERE id = ? AND owner_sub = ?',
+      )
+      .bind(entryId, owner)
+      .first<{
+        start_min: number
+        end_min: number
+        subject_id: string | null
+      }>()
+    if (!entry) return c.json({ error: 'That study block is gone.' }, 404)
+    // The planned length comes from the block itself, never the client.
+    const plannedMin = Math.max(0, entry.end_min - entry.start_min)
+    const row = await db
+      .prepare(
+        `INSERT INTO study_sessions (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(owner_sub, date, entry_id) DO UPDATE SET
+           planned_min = excluded.planned_min,
+           subject_id = excluded.subject_id,
+           studied_min = excluded.studied_min,
+           updated_at = excluded.updated_at
+         RETURNING date, entry_id, subject_id, planned_min, studied_min, updated_at`,
+      )
+      .bind(
+        owner,
+        date,
+        entryId,
+        entry.subject_id,
+        plannedMin,
+        minutes,
+        Date.now(),
+      )
+      .first<StudySessionRow>()
+    if (!row)
+      return c.json({ error: 'That study time could not be saved.' }, 500)
+    return c.json({ session: mapStudySession(row) })
   })
 
   app.post('/api/entries', async (c) => {

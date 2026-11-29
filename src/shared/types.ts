@@ -246,6 +246,19 @@ export type MistakeCount = {
   cards: number
 }
 
+/** Minutes the session timer ran on one planned study block. */
+export type StudySession = {
+  /** The evening the block belongs to. */
+  date: string
+  entryId: string
+  subjectId: string | null
+  /** The block's planned length, so studied can be read against it. */
+  plannedMin: number
+  /** Minutes the timer actually ran for that block that evening. */
+  studiedMin: number
+  updatedAt: number
+}
+
 /** How much review work is waiting, for Today and the rail. */
 export type ReviewSummary = {
   due: number
@@ -317,6 +330,8 @@ export type WorkspaceData = {
   tasks: Task[]
   /** Saved day check-ins, newest 60, which the week in review reads. */
   days: DayLog[]
+  /** Minutes the timer ran on each planned block, newest evening first. */
+  sessions: StudySession[]
   notes: Note[]
   /** Saved prompts, ready to run over a note or a subject's material. */
   actions: AiAction[]

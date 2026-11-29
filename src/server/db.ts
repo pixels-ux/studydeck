@@ -14,6 +14,7 @@ import type {
   Priority,
   Profile,
   Source,
+  StudySession,
   Subject,
   Task,
 } from '../shared/types'
@@ -129,6 +130,18 @@ const schema = [
     done_at INTEGER NOT NULL,
     PRIMARY KEY (owner_sub, subject_id, chapter)
   )`,
+  // What the session timer actually ran, so a planned evening can be read
+  // against the one that happened. One row per block per evening.
+  `CREATE TABLE IF NOT EXISTS study_sessions (
+    owner_sub TEXT NOT NULL,
+    date TEXT NOT NULL,
+    entry_id TEXT NOT NULL,
+    subject_id TEXT,
+    planned_min INTEGER NOT NULL,
+    studied_min INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_sub, date, entry_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS card_reviews (
     owner_sub TEXT NOT NULL,
     note_id TEXT NOT NULL,
@@ -209,6 +222,7 @@ export const NOTEBOOK_TABLES = [
   'library_messages',
   'day_logs',
   'syllabus_progress',
+  'study_sessions',
 ]
 
 /**
@@ -324,6 +338,23 @@ export const mapTask = (row: TaskRow): Task => ({
   done: row.done === 1,
   details: row.details,
   createdAt: row.created_at,
+})
+
+export type StudySessionRow = {
+  date: string
+  entry_id: string
+  subject_id: string | null
+  planned_min: number
+  studied_min: number
+  updated_at: number
+}
+export const mapStudySession = (row: StudySessionRow): StudySession => ({
+  date: row.date,
+  entryId: row.entry_id,
+  subjectId: row.subject_id,
+  plannedMin: row.planned_min,
+  studiedMin: row.studied_min,
+  updatedAt: row.updated_at,
 })
 
 export type NoteRow = {

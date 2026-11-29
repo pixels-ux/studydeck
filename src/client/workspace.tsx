@@ -17,6 +17,7 @@ import type {
   Notebook,
   Source,
   SourceInput,
+  StudySession,
   Subject,
   SubjectInput,
   SetupPayload,
@@ -41,6 +42,12 @@ export type Workspace = {
   /** Replaces only one day's evening plan, from the day check-in. */
   replaceDayPlan: (date: string, entries: EntryInput[]) => Promise<Entry[]>
   toggleChapter: (subjectId: string, chapter: string, done: boolean) => Promise<void>
+  /** Records the minutes the timer ran on one planned block. */
+  recordStudy: (
+    date: string,
+    entryId: string,
+    minutes: number,
+  ) => Promise<void>
   saveTask: (input: TaskInput, id?: string) => Promise<Task>
   deleteTask: (id: string) => Promise<void>
   saveNote: (input: NoteInput, id?: string) => Promise<Note>
@@ -124,6 +131,9 @@ export function WorkspaceProvider({
         message.subjectId === id ? { ...message, subjectId: null } : message,
       ),
       syllabus: current.syllabus.filter((tick) => tick.subjectId !== id),
+      sessions: current.sessions.map((session) =>
+        session.subjectId === id ? { ...session, subjectId: null } : session,
+      ),
     }))
     bumpRevision()
   }, [bumpRevision])
@@ -151,6 +161,25 @@ export function WorkspaceProvider({
       bumpRevision()
     },
     [bumpRevision],
+  )
+
+  const recordStudy = useCallback(
+    async (date: string, entryId: string, minutes: number) => {
+      const result = await api<{ session: StudySession }>(
+        '/api/study-sessions',
+        { method: 'POST', body: { date, entryId, minutes } },
+      )
+      setData((current) => ({
+        ...current,
+        sessions: [
+          result.session,
+          ...current.sessions.filter(
+            (item) => !(item.date === date && item.entryId === entryId),
+          ),
+        ],
+      }))
+    },
+    [],
   )
 
   const saveEntry = useCallback(async (input: EntryInput, id?: string) => {
@@ -403,6 +432,7 @@ export function WorkspaceProvider({
       replacePlan,
       replaceDayPlan,
       toggleChapter,
+      recordStudy,
       saveTask,
       deleteTask,
       saveNote,
@@ -432,6 +462,7 @@ export function WorkspaceProvider({
       replacePlan,
       replaceDayPlan,
       toggleChapter,
+      recordStudy,
       saveTask,
       deleteTask,
       saveNote,

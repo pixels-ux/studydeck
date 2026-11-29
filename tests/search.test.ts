@@ -24,6 +24,7 @@ function workspace(overrides: Partial<WorkspaceData> = {}): WorkspaceData {
     ],
     entries: [],
     days: [],
+    sessions: [],
     mistakes: [],
     tasks: [
       {

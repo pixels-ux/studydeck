@@ -4,6 +4,7 @@ import {
   chaptersLabel,
   chaptersPercent,
   examLabel,
+  landingLabel,
   paceLabel,
   REVISION_STATUS,
 } from './revisionSheetView'
@@ -90,6 +91,9 @@ export default function RevisionSheet({
                 ? ` About ${focus.revisionHoursPerWeek} hour${
                     focus.revisionHoursPerWeek === 1 ? '' : 's'
                   } a week clears the rest.`
+                : ''}
+              {landingLabel(focus)
+                ? ` At the pace you are ticking, it ${landingLabel(focus)}.`
                 : ''}
             </>
           ) : (

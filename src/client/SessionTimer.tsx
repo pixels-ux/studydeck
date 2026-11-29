@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Entry } from '../shared/types'
 import { fmtDuration, fmtTime, minutesNow, todayISO } from './dates'
-import { clockText, firstSession, tonightBlocks } from './session'
+import {
+  clockText,
+  firstSession,
+  studiedSeconds,
+  tonightBlocks,
+} from './session'
 import { useWorkspace } from './workspace'
 
 /** Survives a trip to another tab, so a break does not reset the clock. */
@@ -12,6 +17,10 @@ type Session = {
   /** When the countdown ends, or null while paused. */
   endsAt: number | null
   remaining: number
+  /** Seconds run on this block before the current run started. */
+  studied: number
+  /** When the current run started, or null while it is not running. */
+  startedAt: number | null
 }
 
 const secondsOf = (block: Entry) => Math.max(0, block.endMin - block.startMin) * 60
@@ -27,17 +36,33 @@ function readStored(date: string, blocks: Entry[]): Session | null {
       !blocks.some((block) => block.id === parsed.blockId)
     )
       return null
-    const endsAt = typeof parsed.endsAt === 'number' ? parsed.endsAt : null
+    const now = Date.now()
+    const storedEnds = typeof parsed.endsAt === 'number' ? parsed.endsAt : null
     const remaining =
-      endsAt !== null
-        ? Math.max(0, Math.ceil((endsAt - Date.now()) / 1000))
+      storedEnds !== null
+        ? Math.max(0, Math.ceil((storedEnds - now) / 1000))
         : Math.max(0, Math.round(Number(parsed.remaining) || 0))
+    const running = storedEnds !== null && remaining > 0
+    const startedAt =
+      running && typeof parsed.startedAt === 'number' ? parsed.startedAt : null
+    // Seconds run before the page closed still count, up to the end of the
+    // countdown that was in flight.
+    const studied = studiedSeconds(
+      {
+        studied: Math.max(0, Math.round(Number(parsed.studied) || 0)),
+        startedAt,
+        endsAt: storedEnds,
+      },
+      now,
+    )
     return {
       blockId: parsed.blockId,
       // A countdown that ran out while the page was closed is finished, not
       // silently restarted.
-      endsAt: endsAt !== null && remaining > 0 ? endsAt : null,
+      endsAt: running ? storedEnds : null,
       remaining,
+      studied,
+      startedAt,
     }
   } catch {
     return null
@@ -45,24 +70,28 @@ function readStored(date: string, blocks: Entry[]): Session | null {
 }
 
 export default function SessionTimer() {
-  const { data } = useWorkspace()
+  const { data, recordStudy } = useWorkspace()
   const today = todayISO()
-  const blocks = useMemo(() => tonightBlocks(data.entries, today), [data.entries, today])
+  const blocks = useMemo(
+    () => tonightBlocks(data.entries, today),
+    [data.entries, today],
+  )
   const first = useMemo(() => firstSession(blocks, minutesNow()), [blocks])
 
   const [session, setSession] = useState<Session>(() => {
     const stored = readStored(today, blocks)
     if (stored) return stored
-    if (!first) return { blockId: '', remaining: 0, endsAt: null }
-    return { blockId: first.id, remaining: secondsOf(first), endsAt: null }
+    if (!first) return emptySession('', 0)
+    return emptySession(first.id, secondsOf(first))
   })
 
   // A saved block can disappear when tonight's plan is rebuilt.
   useEffect(() => {
-    if (!blocks.length || blocks.some((block) => block.id === session.blockId)) return
+    if (!blocks.length || blocks.some((block) => block.id === session.blockId))
+      return
     const next = firstSession(blocks, minutesNow())
     if (!next) return
-    setSession({ blockId: next.id, remaining: secondsOf(next), endsAt: null })
+    setSession(emptySession(next.id, secondsOf(next)))
   }, [blocks, session.blockId])
 
   useEffect(() => {
@@ -83,7 +112,15 @@ export default function SessionTimer() {
       setSession((current) =>
         current.endsAt !== endsAt
           ? current
-          : { ...current, remaining, endsAt: remaining > 0 ? endsAt : null },
+          : {
+              ...current,
+              remaining,
+              // When the bell goes, the run in flight is banked so the studied
+              // minutes are exactly the ones that were counted down.
+              studied: remaining > 0 ? current.studied : studiedSeconds(current),
+              startedAt: remaining > 0 ? current.startedAt : null,
+              endsAt: remaining > 0 ? endsAt : null,
+            },
       )
     }
     tick()
@@ -91,37 +128,89 @@ export default function SessionTimer() {
     return () => window.clearInterval(handle)
   }, [session.endsAt])
 
+  // The minutes so far, ready to send even from a cleanup that has no render
+  // to read from.
+  const latest = useRef({ date: today, entryId: '', minutes: 0, rest: false })
+  const kind = blocks.find((item) => item.id === session.blockId)?.kind
+  latest.current = {
+    date: today,
+    entryId: session.blockId,
+    minutes: Math.round(studiedSeconds(session) / 60),
+    // A break is not study, so it never counts against the evening's plan.
+    rest: kind === 'break',
+  }
+  const sent = useRef(0)
+  const flush = useCallback(() => {
+    const { date, entryId, minutes, rest } = latest.current
+    if (rest || !entryId || minutes <= 0 || minutes === sent.current) return
+    sent.current = minutes
+    void recordStudy(date, entryId, minutes).catch(() => {
+      // A minute that cannot be saved is not worth breaking the timer over.
+    })
+  }, [recordStudy])
+
+  // Another block is another record, so the same count may be sent again.
+  useEffect(() => {
+    sent.current = 0
+  }, [session.blockId])
+
+  // Banked as it goes, so closing the tab does not lose the evening.
+  useEffect(() => {
+    const handle = window.setInterval(flush, 30_000)
+    const onHide = () => flush()
+    window.addEventListener('pagehide', onHide)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.clearInterval(handle)
+      window.removeEventListener('pagehide', onHide)
+      document.removeEventListener('visibilitychange', onHide)
+      flush()
+    }
+  }, [flush])
+
   if (!blocks.length || !first) return null
 
   const block = blocks.find((item) => item.id === session.blockId) ?? first
   const total = secondsOf(block)
   const running = session.endsAt !== null
   const finished = !running && session.remaining === 0
-  const progress = total ? Math.min(100, Math.max(0, (1 - session.remaining / total) * 100)) : 0
-  const now = blocks.find((item) => item.startMin <= minutesNow() && item.endMin > minutesNow())
+  const studiedMin = Math.round(studiedSeconds(session) / 60)
+  const progress = total
+    ? Math.min(100, Math.max(0, (1 - session.remaining / total) * 100))
+    : 0
+  const now = blocks.find(
+    (item) => item.startMin <= minutesNow() && item.endMin > minutesNow(),
+  )
   const studyMinutes = blocks
     .filter((item) => item.kind !== 'break')
     .reduce((sum, item) => sum + item.endMin - item.startMin, 0)
 
-  const start = (seconds = session.remaining) =>
+  const start = (seconds = session.remaining) => {
+    const at = Date.now()
     setSession((current) => ({
       ...current,
       remaining: seconds,
-      endsAt: Date.now() + seconds * 1000,
+      endsAt: at + seconds * 1000,
+      startedAt: current.startedAt ?? at,
     }))
+  }
 
   const pause = () =>
     setSession((current) => ({
       ...current,
       endsAt: null,
+      startedAt: null,
+      studied: studiedSeconds(current),
       remaining:
         current.endsAt !== null
           ? Math.max(0, Math.ceil((current.endsAt - Date.now()) / 1000))
           : current.remaining,
     }))
 
-  const choose = (entry: Entry) =>
-    setSession({ blockId: entry.id, remaining: secondsOf(entry), endsAt: null })
+  const choose = (entry: Entry) => {
+    flush()
+    setSession(emptySession(entry.id, secondsOf(entry)))
+  }
 
   const nextBlock = () => {
     const index = blocks.findIndex((item) => item.id === block.id)
@@ -133,8 +222,7 @@ export default function SessionTimer() {
       <div className="card-head">
         <h3>Tonight’s session</h3>
         <span className="count">
-          {fmtDuration(studyMinutes)} planned · {blocks.length} block
-          {blocks.length === 1 ? '' : 's'}
+          {fmtDuration(studyMinutes)} planned · {fmtDuration(studiedMin)} studied
         </span>
       </div>
       <div className="session-body">
@@ -157,7 +245,8 @@ export default function SessionTimer() {
           </p>
           <p className="muted small">
             {fmtTime(block.startMin)} – {fmtTime(block.endMin)} ·{' '}
-            {fmtDuration(block.endMin - block.startMin)}
+            {fmtDuration(block.endMin - block.startMin)} planned ·{' '}
+            {fmtDuration(studiedMin)} studied
             {finished ? ' · done' : ''}
           </p>
           <div className="session-progress" aria-hidden="true">
@@ -167,9 +256,17 @@ export default function SessionTimer() {
             <button
               type="button"
               className="btn primary"
-              onClick={() => (running ? pause() : start(session.remaining > 0 ? session.remaining : total))}
+              onClick={() =>
+                running ? pause() : start(session.remaining > 0 ? session.remaining : total)
+              }
             >
-              {running ? 'Pause' : finished ? 'Start again' : session.remaining < total ? 'Resume' : 'Start'}
+              {running
+                ? 'Pause'
+                : finished
+                  ? 'Start again'
+                  : session.remaining < total
+                    ? 'Resume'
+                    : 'Start'}
             </button>
             <button
               type="button"
@@ -187,7 +284,16 @@ export default function SessionTimer() {
             <button
               type="button"
               className="btn ghost"
-              onClick={() => setSession({ ...session, remaining: total, endsAt: null })}
+              onClick={() =>
+                setSession((current) => ({
+                  ...current,
+                  remaining: total,
+                  endsAt: null,
+                  startedAt: null,
+                  // Restarting a block never erases the time already studied.
+                  studied: studiedSeconds(current),
+                }))
+              }
             >
               Reset
             </button>
@@ -218,4 +324,9 @@ export default function SessionTimer() {
       </div>
     </section>
   )
+}
+
+/** A block at its start: nothing run yet, nothing counted. */
+function emptySession(blockId: string, seconds: number): Session {
+  return { blockId, remaining: seconds, endsAt: null, studied: 0, startedAt: null }
 }

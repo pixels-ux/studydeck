@@ -1,5 +1,5 @@
 import { MIN_PACE_HISTORY_DAYS } from '../shared/status'
-import { fmtDate } from './dates'
+import { daysBetween, fmtDate } from './dates'
 import type { RevisionSheetRow } from './revisionSheet.types'
 
 export type RevisionStatus = RevisionSheetRow['status']
@@ -57,21 +57,36 @@ export function paceLabel(row: RevisionSheetRow): string | null {
     if (row.tickedRecently > 0) return 'too few chapters ticked to project'
     return 'no chapters ticked recently'
   }
+  const landing = landingLabel(row)
   const pace = `${row.tickedPerWeek} a week`
-  // The date is the concrete answer; early or late says it against the exam
-  // date already on the same line.
-  const lands = row.projectedFinishDate
-    ? `lands ${fmtDate(row.projectedFinishDate)}`
-    : `${weeksText(row.projectedWeeksLeft)} to finish`
-  if (typeof row.daysToExam !== 'number') return `${pace}, ${lands}`
-  const margin = row.weeksUntil - row.projectedWeeksLeft
-  const verdict =
-    margin >= 0.5
-      ? `${weeksText(margin)} early`
-      : margin <= -0.5
-        ? `${weeksText(-margin)} late`
-        : 'just in time'
-  return `${pace}, ${lands}, ${verdict}`
+  return landing
+    ? `${pace}, ${landing}`
+    : `${pace}, ${weeksText(row.projectedWeeksLeft)} to finish`
+}
+
+/**
+ * The days between the date the chapters land and the exam date: positive
+ * lands before it, negative after, zero on the day itself. Null when there is
+ * no projection or no exam to measure against.
+ */
+export function landingDays(row: RevisionSheetRow): number | null {
+  if (!row.projectedFinishDate || row.examDate === '—') return null
+  return daysBetween(row.projectedFinishDate, row.examDate)
+}
+
+/**
+ * The plain answer: "lands Jan 13, 9 days after the exam". Days rather than
+ * weeks, because a week late is useless when the exam is on Monday.
+ */
+export function landingLabel(row: RevisionSheetRow): string | null {
+  if (!row.projectedFinishDate) return null
+  const lands = `lands ${fmtDate(row.projectedFinishDate)}`
+  const days = landingDays(row)
+  if (days === null) return lands
+  if (days === 0) return `${lands}, on exam day`
+  return days > 0
+    ? `${lands}, ${days} day${days === 1 ? '' : 's'} before the exam`
+    : `${lands}, ${-days} day${days === -1 ? '' : 's'} after the exam`
 }
 
 /** How full the chapter bar is; a subject with no syllabus reads as empty. */

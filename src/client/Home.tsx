@@ -17,6 +17,7 @@ import {
 import ChapterRevisits from './ChapterRevisits'
 import DayCheckin from './DayCheckin'
 import SessionTimer from './SessionTimer'
+import { studyTotals } from './session'
 import { weekReview } from './weekReview'
 import { useWorkspace } from './workspace'
 import { useRevisionSheet } from './useRevisionSheet'
@@ -24,6 +25,8 @@ import {
   chaptersLabel,
   chaptersPercent,
   examLabel,
+  landingDays,
+  landingLabel,
   REVISION_STATUS,
 } from './revisionSheetView'
 
@@ -68,6 +71,17 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     [data.entries, data.days, data.subjects, today],
   )
 
+  // What the timer ran against the revision planned for those same evenings.
+  const timerWeek = useMemo(
+    () =>
+      studyTotals(
+        data.entries,
+        data.sessions,
+        week.nights.map((night) => night.date),
+      ),
+    [data.entries, data.sessions, week],
+  )
+
   const open = data.tasks.filter((task) => !task.done)
   const dueSoon = open
     .filter(
@@ -101,6 +115,21 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     data.notebookId,
     today,
     revisionVersion,
+  )
+
+  // What the tick pace says about each exam: positive days land before it.
+  const landings = useMemo(
+    () =>
+      sheetRows.flatMap((row) => {
+        const days = landingDays(row)
+        return days === null ? [] : [{ row, days }]
+      }),
+    [sheetRows],
+  )
+  const late = landings.filter((item) => item.days < 0)
+  const worstLate = late.reduce<(typeof late)[number] | null>(
+    (worst, item) => (!worst || item.days < worst.days ? item : worst),
+    null,
   )
 
   return (
@@ -351,6 +380,14 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
                 checked in.
               </p>
             ) : null}
+            {timerWeek.studiedMin ? (
+              <p className="muted">
+                The timer ran for{' '}
+                <strong>{fmtDuration(timerWeek.studiedMin)}</strong> of the{' '}
+                {fmtDuration(timerWeek.plannedMin)} planned across those
+                evenings.
+              </p>
+            ) : null}
             <ul className="agenda">
               {week.nights.map((night) => (
                 <li key={night.date} className="agenda-row">
@@ -442,6 +479,17 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
             The three most urgent subjects. The full sheet has the chapters
             left, the hours a week and the evenings you skipped.
           </p>
+          {landings.length ? (
+            <p className="muted">
+              {worstLate
+                ? `At the pace you are ticking, ${late.length} of ${landings.length} subject${
+                    landings.length === 1 ? '' : 's'
+                  } land after the exam — ${worstLate.row.subjectName} ${
+                    -worstLate.days
+                  } day${worstLate.days === -1 ? '' : 's'} past it.`
+                : 'At the pace you are ticking, every subject with a projection lands before its exam.'}
+            </p>
+          ) : null}
           <ul className="health-rows">
             {sheetRows.slice(0, 3).map((row) => {
               const tone = REVISION_STATUS[row.status]
@@ -470,6 +518,7 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
                     </span>
                     <span className="health-note">
                       {chaptersLabel(row)} · {examLabel(row)}
+                      {landingLabel(row) ? ` · ${landingLabel(row)}` : ''}
                       {row.overdueTasks > 0
                         ? ` · ${row.overdueTasks} overdue task${row.overdueTasks === 1 ? '' : 's'}`
                         : ''}

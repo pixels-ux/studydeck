@@ -18,6 +18,7 @@ import {
   alertsEnabled,
   askAlerts,
   notificationPermission,
+  permissionBlocked,
   rememberAlerts,
   sendDailyAlert,
   waitingOn,
@@ -102,6 +103,9 @@ export default function Shell() {
   const [alerts, setAlerts] = useState(
     () => alertsEnabled() && notificationPermission() === 'granted',
   )
+  const [alertsBlocked, setAlertsBlocked] = useState(() =>
+    permissionBlocked(notificationPermission()),
+  )
   const [searchOpen, setSearchOpen] = useState(false)
   const searchButton = useRef<HTMLButtonElement>(null)
   const [focus, setFocus] = useState<SearchFocus | null>(null)
@@ -174,20 +178,23 @@ export default function Shell() {
     const granted = await askAlerts()
     rememberAlerts(granted)
     setAlerts(granted)
+    // A refusal the browser will not ask about again leaves the switch off.
+    setAlertsBlocked(permissionBlocked(notificationPermission()))
   }
+
+  const { reviews, overdue } = waitingOn(data, todayISO())
 
   // A desktop alert reaches the student while this tab sits in the background.
   useEffect(() => {
     if (!alerts) return
     const check = () => {
       const today = todayISO()
-      const { reviews, overdue } = waitingOn(data, today)
       sendDailyAlert(alertPlan({ reviews, overdue, today }), today)
     }
     check()
     document.addEventListener('visibilitychange', check)
     return () => document.removeEventListener('visibilitychange', check)
-  }, [alerts, data])
+  }, [alerts, reviews, overdue])
 
   // ⌘K or Ctrl+K opens the one search box from anywhere.
   useEffect(() => {
@@ -340,7 +347,12 @@ export default function Shell() {
             type="button"
             className={alerts ? 'rail-mini active' : 'rail-mini'}
             aria-pressed={alerts}
-            title="One desktop alert a day, when reviews or work are waiting and this tab is in the background"
+            disabled={!alerts && alertsBlocked}
+            title={
+              !alerts && alertsBlocked
+                ? 'This browser blocks notifications. Allow them for this site in its settings.'
+                : 'One desktop alert a day, when reviews or work are waiting and this tab is in the background'
+            }
             onClick={() => void toggleAlerts()}
           >
             {alerts ? 'Alerts on' : 'Enable alerts'}

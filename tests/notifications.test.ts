@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test'
 import type { WorkspaceData } from '../src/shared/types'
-import { alertPlan, waitingOn } from '../src/client/notifications'
+import {
+  alertPlan,
+  shouldAlert,
+  waitingOn,
+  type AlertPlan,
+} from '../src/client/notifications'
 
 /** Only the two counts the alert reads matter here. */
 const workspace = (patch: Partial<WorkspaceData>): WorkspaceData =>
@@ -34,6 +39,30 @@ test('an alert says what is waiting, and nothing when nothing is', () => {
   expect(alertPlan({ reviews: 0, overdue: 1, today: '2026-11-29' })?.body).toBe(
     '1 overdue task. Open the tab when you are ready.',
   )
+})
+
+test('the alert waits for a background tab, permission, and a new day', () => {
+  const plan: AlertPlan = {
+    title: 'Studydeck is waiting',
+    body: '1 overdue task. Open the tab when you are ready.',
+    tag: 'studydeck-2026-11-29',
+  }
+  const ready = {
+    plan,
+    today: '2026-11-29',
+    lastSent: null,
+    hidden: true,
+    permission: 'granted' as const,
+  }
+  expect(shouldAlert(ready)).toBe(true)
+  // Shown while the tab is being looked at, or with no permission, or twice.
+  expect(shouldAlert({ ...ready, hidden: false })).toBe(false)
+  expect(shouldAlert({ ...ready, permission: 'default' })).toBe(false)
+  expect(shouldAlert({ ...ready, permission: 'denied' })).toBe(false)
+  expect(shouldAlert({ ...ready, lastSent: '2026-11-29' })).toBe(false)
+  expect(shouldAlert({ ...ready, plan: null })).toBe(false)
+  // Yesterday's alert does not use up today's.
+  expect(shouldAlert({ ...ready, lastSent: '2026-11-28' })).toBe(true)
 })
 
 test('only work that is still open and past its date counts as overdue', () => {

@@ -5,13 +5,17 @@ const SENT_KEY = 'studydeck.alerts.sent'
 
 export type AlertPlan = { title: string; body: string; tag: string }
 
-/** Whether this browser can raise a desktop notification at all. */
-export const canNotify = () =>
+const canNotify = () =>
   typeof window !== 'undefined' && 'Notification' in window
 
 export const notificationPermission = ():
   | NotificationPermission
   | 'unsupported' => (canNotify() ? Notification.permission : 'unsupported')
+
+/** Denied for good, or a browser with no notifications at all. */
+export const permissionBlocked = (
+  permission: NotificationPermission | 'unsupported',
+) => permission === 'denied' || permission === 'unsupported'
 
 /** The rail's switch survives a reload, like the theme does. */
 export function alertsEnabled(): boolean {
@@ -70,19 +74,59 @@ export function alertPlan({
 }
 
 /**
- * One desktop alert a day, and only while the tab is in the background, so a
- * student working elsewhere still hears about it without being nagged.
+ * One alert a day, only from a background tab, only with permission, and only
+ * when something is waiting. Kept apart from the browser so it can be tested.
  */
-export function sendDailyAlert(plan: AlertPlan | null, today: string): boolean {
-  if (!plan || !canNotify() || Notification.permission !== 'granted')
-    return false
-  if (typeof document !== 'undefined' && !document.hidden) return false
+export function shouldAlert({
+  plan,
+  today,
+  lastSent,
+  hidden,
+  permission,
+}: {
+  plan: AlertPlan | null
+  today: string
+  lastSent: string | null
+  hidden: boolean
+  permission: NotificationPermission | 'unsupported'
+}): boolean {
+  return Boolean(plan) && hidden && permission === 'granted' && lastSent !== today
+}
+
+function readSent(): string | null {
   try {
-    if (localStorage.getItem(SENT_KEY) === today) return false
+    return localStorage.getItem(SENT_KEY)
+  } catch {
+    return null
+  }
+}
+
+function markSent(today: string) {
+  try {
     localStorage.setItem(SENT_KEY, today)
   } catch {
     // Without storage the notification's own tag still dedupes it today.
   }
-  new Notification(plan.title, { body: plan.body, tag: plan.tag })
+}
+
+/** Raises today's alert if it is due; true when one was shown. */
+export function sendDailyAlert(plan: AlertPlan | null, today: string): boolean {
+  if (!plan) return false
+  const ready = shouldAlert({
+    plan,
+    today,
+    lastSent: readSent(),
+    hidden: typeof document === 'undefined' ? true : document.hidden,
+    permission: notificationPermission(),
+  })
+  if (!ready) return false
+  try {
+    new Notification(plan.title, { body: plan.body, tag: plan.tag })
+  } catch {
+    // A browser that cannot show it should not spend the day's alert.
+    return false
+  }
+  // Marked only once the alert is away, so a failure can still fire later.
+  markSent(today)
   return true
 }

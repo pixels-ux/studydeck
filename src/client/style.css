@@ -875,6 +875,11 @@ code {
   font-weight: 550;
 }
 
+.rail-mini:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .rail-error {
   color: var(--rose);
   font-size: 12px;

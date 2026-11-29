@@ -34,6 +34,29 @@ export function examLabel(row: RevisionSheetRow): string {
   return row.examDate === '—' ? 'no exam set' : `exam ${fmtDate(row.examDate)}`
 }
 
+/** Weeks as "1 week" / "2.5 weeks", to a tenth. */
+export function weeksText(weeks: number): string {
+  const rounded = Math.round(weeks * 10) / 10
+  return `${rounded} week${rounded === 1 ? '' : 's'}`
+}
+
+/**
+ * What the tick dates say the pace is, and whether that pace lands before the
+ * exam. Null for a subject with nothing left to tick.
+ */
+export function paceLabel(row: RevisionSheetRow): string | null {
+  if (row.chaptersLeft === 0) return null
+  if (row.projectedWeeksLeft === null)
+    return 'no chapters ticked recently'
+  const pace = `${row.tickedPerWeek} a week`
+  if (typeof row.daysToExam !== 'number')
+    return `${pace}, ${weeksText(row.projectedWeeksLeft)} to finish`
+  const margin = row.weeksUntil - row.projectedWeeksLeft
+  if (margin >= 0.5) return `${pace}, ${weeksText(margin)} before the exam`
+  if (margin <= -0.5) return `${pace}, ${weeksText(-margin)} after the exam`
+  return `${pace}, just in time for the exam`
+}
+
 /** How full the chapter bar is; a subject with no syllabus reads as empty. */
 export function chaptersPercent(row: RevisionSheetRow): number {
   return Math.min(

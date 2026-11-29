@@ -13,9 +13,23 @@ export type RevisionSheetRow = {
   score: number
   status: 'clear' | 'watch' | 'behind'
   revisionHoursPerWeek: number
+  /** Chapters ticked inside the pace window. */
+  tickedRecently: number
+  /** Chapters a week the tick dates show, over the pace window. */
+  tickedPerWeek: number
+  /** Weeks the chapters left take at that pace, or null at a standstill. */
+  projectedWeeksLeft: number | null
+}
+
+/** The ticking pace for the whole sheet, over the window it is measured in. */
+export type RevisionSheetPace = {
+  windowDays: number
+  ticked: number
+  perWeek: number
 }
 
 export type RevisionSheetResponse = {
   rows: RevisionSheetRow[]
   today: string
+  pace: RevisionSheetPace
 }

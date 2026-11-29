@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
 import {
   behindScore,
+  PACE_WINDOW_DAYS,
   round1,
   studyHoursPerWeek,
   subjectStatus,
@@ -3590,6 +3591,11 @@ export function createApp(
     // computer's own day.
     const asked = clean(c.req.query('today'), 10)
     const today = DATE_PATTERN.test(asked) ? asked : localToday()
+    // The window the actual ticking pace is measured over: long enough to
+    // survive a quiet week, short enough to show a change in habit.
+    const paceCutoff =
+      new Date(`${today}T00:00:00`).getTime() -
+      (PACE_WINDOW_DAYS - 1) * 86_400_000
     // Cards whose last answer was Again, per subject.
     const mistakeRows = await db
       .prepare(`SELECT n.subject_id AS subject_id, COUNT(*) AS cards
@@ -3653,6 +3659,19 @@ export function createApp(
       // The same pace the Subject health page quotes, at half an hour a
       // chapter, with a floor so a near-empty list still gets attention.
       const revisionHoursPerWeek = studyHoursPerWeek(chaptersLeft, daysToExam)
+      // What the tick dates say the pace really is, over the last four weeks,
+      // and how long the chapters left take at that rate.
+      const tickedRecently = syllabus.results.filter(
+        (s) =>
+          s.subject_id === subj.id &&
+          s.done_at >= paceCutoff &&
+          chapters.includes(s.chapter),
+      ).length
+      const tickedPerWeek = round1(tickedRecently / (PACE_WINDOW_DAYS / 7))
+      const projectedWeeksLeft =
+        chaptersLeft > 0 && tickedPerWeek > 0
+          ? round1(chaptersLeft / tickedPerWeek)
+          : null
       return {
         subjectId: subj.id,
         subjectName: subj.name,
@@ -3667,6 +3686,9 @@ export function createApp(
         score,
         status,
         revisionHoursPerWeek,
+        tickedRecently,
+        tickedPerWeek,
+        projectedWeeksLeft,
       }
     })
     // The same order the Subject health page uses: furthest behind by score
@@ -3682,7 +3704,17 @@ export function createApp(
             : Number(b.daysToExam)) ||
         a.subjectName.localeCompare(b.subjectName),
     )
-    return c.json({ rows, today })
+    // The same count for the whole sheet, for the lead card's pace line.
+    const ticked = rows.reduce((sum, row) => sum + row.tickedRecently, 0)
+    return c.json({
+      rows,
+      today,
+      pace: {
+        windowDays: PACE_WINDOW_DAYS,
+        ticked,
+        perWeek: round1(ticked / (PACE_WINDOW_DAYS / 7)),
+      },
+    })
   })
 
   return app

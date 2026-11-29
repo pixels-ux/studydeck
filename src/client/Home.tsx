@@ -97,7 +97,11 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     .sort((a, b) => a.subject.examDate.localeCompare(b.subject.examDate))
     .slice(0, 3)
 
-  const sheetRows = useRevisionSheet(data.notebookId, today, revisionVersion)
+  const { rows: sheetRows } = useRevisionSheet(
+    data.notebookId,
+    today,
+    revisionVersion,
+  )
 
   return (
     <div className="stack">

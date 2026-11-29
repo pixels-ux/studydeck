@@ -4,6 +4,7 @@ import {
   chaptersLabel,
   chaptersPercent,
   examLabel,
+  paceLabel,
   REVISION_STATUS,
 } from './revisionSheetView'
 import type { Tab } from './Shell'
@@ -20,7 +21,11 @@ export default function RevisionSheet({
 }) {
   const { data, revisionVersion } = useWorkspace()
   const today = todayISO()
-  const rows = useRevisionSheet(data.notebookId, today, revisionVersion)
+  const { rows, pace } = useRevisionSheet(
+    data.notebookId,
+    today,
+    revisionVersion,
+  )
 
   // What the week in review says each subject lost to evenings never checked
   // in, so plan and reality sit on the same row.
@@ -90,6 +95,15 @@ export default function RevisionSheet({
           ) : (
             'Every subject is either fully ticked or has nothing late. Use the evenings for review, or tick the next chapter early.'
           )}
+          {pace.ticked > 0
+            ? ` You ticked ${pace.ticked} chapter${
+                pace.ticked === 1 ? '' : 's'
+              } in the last ${pace.windowDays / 7} weeks — ${
+                pace.perWeek
+              } a week.`
+            : ` No chapters ticked in the last ${
+                pace.windowDays / 7
+              } weeks, so this is all projected from the exam dates.`}
           {week.skippedMinutes
             ? ` ${fmtDuration(week.skippedMinutes)} of planned study last week fell on evenings you never checked in.`
             : ''}
@@ -142,6 +156,7 @@ export default function RevisionSheet({
           {rows.map((row) => {
             const tone = REVISION_STATUS[row.status]
             const missed = skipped.get(row.subjectId) ?? 0
+            const paceNote = paceLabel(row)
             return (
               <li key={row.subjectId} className="health-row">
                 <span
@@ -178,6 +193,7 @@ export default function RevisionSheet({
                           row.mistakes === 1 ? '' : 's'
                         } to retry`
                       : ''}
+                    {paceNote ? ` · ${paceNote}` : ''}
                     {missed > 0
                       ? ` · ${fmtDuration(missed)} skipped this week`
                       : ''}
@@ -191,7 +207,10 @@ export default function RevisionSheet({
           A subject turns behind with two or more overdue tasks, or with a
           chapter left and the exam a week away. Hours a week spread the
           chapters left over the weeks until that exam, and only count once an
-          exam date is set.
+          exam date is set. The pace line counts the chapters you ticked in the
+          last {pace.windowDays / 7} weeks and projects the chapters left at
+          that rate, so a subject can be behind on hours and still finish early
+          at the pace you are actually keeping.
         </p>
       </section>
     </div>

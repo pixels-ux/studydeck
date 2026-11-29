@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { PACE_WINDOW_DAYS } from '../shared/status'
 import { api } from './api'
 import type {
+  RevisionSheetPace,
   RevisionSheetResponse,
   RevisionSheetRow,
 } from './revisionSheet.types'
@@ -16,15 +18,22 @@ export function useRevisionSheet(
   notebookId: string,
   today: string,
   revisionVersion: number,
-): RevisionSheetRow[] {
+): { rows: RevisionSheetRow[]; pace: RevisionSheetPace } {
   const [rows, setRows] = useState<RevisionSheetRow[]>([])
+  const [pace, setPace] = useState<RevisionSheetPace>({
+    windowDays: PACE_WINDOW_DAYS,
+    ticked: 0,
+    perWeek: 0,
+  })
   useEffect(() => {
     let active = true
     api<RevisionSheetResponse>(
       `/api/revision-sheet?today=${encodeURIComponent(today)}`,
     )
       .then((sheet) => {
-        if (active) setRows(sheet.rows)
+        if (!active) return
+        setRows(sheet.rows)
+        setPace(sheet.pace)
       })
       .catch(() => {
         // Leave the sheet empty when the endpoint is unavailable.
@@ -33,5 +42,5 @@ export function useRevisionSheet(
       active = false
     }
   }, [notebookId, today, revisionVersion])
-  return rows
+  return { rows, pace }
 }

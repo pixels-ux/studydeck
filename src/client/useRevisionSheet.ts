@@ -6,14 +6,21 @@ import type {
 } from './revisionSheet.types'
 
 /**
- * The revision sheet for the open notebook. The key is the notebook id, so
- * switching books loads that book's sheet; a failed request leaves it empty.
+ * The revision sheet for the open notebook, counted from the date on screen so
+ * the server and the page never disagree about which day it is. The key is the
+ * notebook id, so switching books loads that book's sheet; a failed request
+ * leaves it empty.
  */
-export function useRevisionSheet(notebookId: string): RevisionSheetRow[] {
+export function useRevisionSheet(
+  notebookId: string,
+  today: string,
+): RevisionSheetRow[] {
   const [rows, setRows] = useState<RevisionSheetRow[]>([])
   useEffect(() => {
     let active = true
-    api<RevisionSheetResponse>('/api/revision-sheet')
+    api<RevisionSheetResponse>(
+      `/api/revision-sheet?today=${encodeURIComponent(today)}`,
+    )
       .then((sheet) => {
         if (active) setRows(sheet.rows)
       })
@@ -23,6 +30,6 @@ export function useRevisionSheet(notebookId: string): RevisionSheetRow[] {
     return () => {
       active = false
     }
-  }, [notebookId])
+  }, [notebookId, today])
   return rows
 }

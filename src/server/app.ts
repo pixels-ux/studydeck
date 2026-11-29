@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
 import { subjectStatus } from '../shared/status.ts'
+import { localToday } from '../shared/today.ts'
 import { REVIEW_RESULTS } from '../shared/review.ts'
 import type {
   AiActionInput,
@@ -1064,7 +1065,7 @@ export function createApp(
         .all<{ subject_id: string | null; cards: number }>(),
     ])
     const { provider } = await effectiveProvider(db, env, BASE_OWNER)
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     // The count is every notebook's, so a deck in another book still shows.
     const books = await notebooks()
     const review = await reviewAcross(db, books, today, 0)
@@ -1168,7 +1169,7 @@ export function createApp(
   app.get('/api/export', async (c) => {
     const profile = await readProfile(db, BASE_OWNER)
     const books = await notebooks()
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     const parts = []
     for (const notebook of books) {
       const owner = scopedOwner(notebook.id)
@@ -3284,7 +3285,7 @@ export function createApp(
     const limit = whole(c.req.query('limit'), 1, 100) ?? 40
     const deck = identifier(c.req.query('deck')) ?? undefined
     const practice = c.req.query('practice') === '1'
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     // Every notebook feeds the queue, so a due card in another book is not lost.
     const books = await notebooks()
     const owners = books.map((book) => scopedOwner(book.id))
@@ -3310,13 +3311,13 @@ export function createApp(
   /** The cards answered "Again" last time, across every notebook, worst first. */
   app.get('/api/review/mistakes', async (c) => {
     const books = await notebooks()
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     return c.json(await reviewMistakes(db, books, today, 100))
   })
 
   /** Every deck and the counts that feed today's queue, for the All decks view. */
   app.get('/api/review/decks', async (c) => {
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     return c.json({ decks: await reviewDecks(db, c.get('owner'), today) })
   })
 
@@ -3344,7 +3345,7 @@ export function createApp(
       noteId,
       cardKeyValue,
       result,
-      new Date().toISOString().slice(0, 10),
+      localToday(),
     )
     if (!graded.ok)
       return c.json(
@@ -3365,7 +3366,7 @@ export function createApp(
     const undone = await undoLastReviewAcross(
       db,
       books.map((book) => scopedOwner(book.id)),
-      new Date().toISOString().slice(0, 10),
+      localToday(),
     )
     if (undone.ok) return c.json({ card: undone.card })
     if (undone.reason === 'nothing' || undone.reason === 'stale')
@@ -3578,7 +3579,11 @@ export function createApp(
         .first<ProfileRow>(),
     ])
     const classLevel = profileRow?.class_level ?? 10
-    const today = new Date().toISOString().slice(0, 10)
+    // The client sends the date it is showing, so this sheet counts days in
+    // the student's timezone. A missing or malformed date falls back to this
+    // computer's own day.
+    const asked = clean(c.req.query('today'), 10)
+    const today = DATE_PATTERN.test(asked) ? asked : localToday()
     // Cards whose last answer was Again, per subject.
     const mistakeRows = await db
       .prepare(`SELECT n.subject_id AS subject_id, COUNT(*) AS cards

@@ -20,7 +20,7 @@ export default function RevisionSheet({
 }) {
   const { data } = useWorkspace()
   const today = todayISO()
-  const rows = useRevisionSheet(data.notebookId)
+  const rows = useRevisionSheet(data.notebookId, today)
 
   // What the week in review says each subject lost to evenings never checked
   // in, so plan and reality sit on the same row.

@@ -1,3 +1,5 @@
+import { localToday } from '../shared/today'
+
 export const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export const DAY_LONG = [
   'Monday',
@@ -16,7 +18,7 @@ export function isoOf(date: Date): string {
 }
 
 export function todayISO(): string {
-  return isoOf(new Date())
+  return localToday()
 }
 
 export function fromISO(iso: string): Date {

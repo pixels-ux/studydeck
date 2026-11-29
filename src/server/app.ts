@@ -12,7 +12,7 @@ import {
   weeksUntil,
 } from '../shared/status.ts'
 import { localToday } from '../shared/today.ts'
-import { REVIEW_RESULTS } from '../shared/review.ts'
+import { addDays, REVIEW_RESULTS } from '../shared/review.ts'
 import type {
   AiActionInput,
   BackupEntry,
@@ -3611,6 +3611,10 @@ export function createApp(
     for (const row of mistakeRows.results) {
       if (row.subject_id) mistakesBySubject.set(row.subject_id, row.cards)
     }
+    // The sheet's own pace is divided by the same trusted history, so the
+    // notebook-wide figure and the per-subject projections agree.
+    let firstTickOverall: number | null = null
+    let tickedOverall = 0
     const rows = subjects.results.map((subj) => {
       const chapters = unitsFor(classLevel, subj.name)
       const chapterSet = new Set(
@@ -3696,6 +3700,17 @@ export function createApp(
         chaptersLeft > 0
           ? round1(chaptersLeft / tickedPerWeek)
           : null
+      // The date those chapters actually land at that pace.
+      const projectedFinishDate =
+        projectedWeeksLeft === null
+          ? null
+          : addDays(today, Math.round(projectedWeeksLeft * 7))
+      if (
+        firstTick !== null &&
+        (firstTickOverall === null || firstTick < firstTickOverall)
+      )
+        firstTickOverall = firstTick
+      tickedOverall += tickedRecently
       return {
         subjectId: subj.id,
         subjectName: subj.name,
@@ -3714,6 +3729,7 @@ export function createApp(
         tickedPerWeek,
         paceDays,
         projectedWeeksLeft,
+        projectedFinishDate,
       }
     })
     // The same order the Subject health page uses: furthest behind by score
@@ -3729,15 +3745,23 @@ export function createApp(
             : Number(b.daysToExam)) ||
         a.subjectName.localeCompare(b.subjectName),
     )
-    // The same count for the whole sheet, for the lead card's pace line.
-    const ticked = rows.reduce((sum, row) => sum + row.tickedRecently, 0)
+    // The same count for the whole sheet, divided by the same trusted weeks.
+    const paceDays =
+      firstTickOverall === null
+        ? 0
+        : Math.max(0, Math.floor((Date.now() - firstTickOverall) / 86_400_000))
+    const trustedDays = Math.min(PACE_WINDOW_DAYS, paceDays)
     return c.json({
       rows,
       today,
       pace: {
         windowDays: PACE_WINDOW_DAYS,
-        ticked,
-        perWeek: round1(ticked / (PACE_WINDOW_DAYS / 7)),
+        days: trustedDays,
+        ticked: tickedOverall,
+        perWeek:
+          tickedOverall >= MIN_PACE_TICKS
+            ? round1(tickedOverall / Math.max(1 / 7, trustedDays / 7))
+            : 0,
       },
     })
   })

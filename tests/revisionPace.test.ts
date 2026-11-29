@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { addDays } from '../src/client/dates'
+import { addDays, fmtDate } from '../src/client/dates'
 import type { RevisionSheetRow } from '../src/client/revisionSheet.types'
 import { paceLabel } from '../src/client/revisionSheetView'
 import { openDatabase } from '../src/node/sqlite'
@@ -38,6 +38,7 @@ const row = (patch: Partial<RevisionSheetRow>): RevisionSheetRow => ({
   tickedPerWeek: 1,
   paceDays: 28,
   projectedWeeksLeft: 9,
+  projectedFinishDate: '2026-03-12',
   ...patch,
 })
 
@@ -46,7 +47,7 @@ const sheetFor = async (app: ReturnType<typeof createApp>, today: string) => {
   expect(response.status).toBe(200)
   return (await response.json()) as {
     rows: RevisionSheetRow[]
-    pace: { windowDays: number; ticked: number; perWeek: number }
+    pace: { windowDays: number; days: number; ticked: number; perWeek: number }
   }
 }
 
@@ -79,11 +80,16 @@ const makeSubject = async (
   return (await response.json()).subject.id as string
 }
 
-test('the pace line says whether the tick rate lands before the exam', () => {
+/** The date a projection of so many weeks lands on, from today. */
+const landsOn = (today: string, weeks: number) =>
+  addDays(today, Math.round(weeks * 7))
+
+test('the pace line says when the chapters land against the exam', () => {
+  const shore = fmtDate('2026-03-12')
   // Nine chapters at one a week against three weeks left: six weeks late.
   expect(
     paceLabel(row({ daysToExam: 21, weeksUntil: 3, projectedWeeksLeft: 9 })),
-  ).toBe('1 a week, 6 weeks after the exam')
+  ).toBe(`1 a week, done around ${shore}, 6 weeks after the exam`)
   // Eight chapters at 2.5 a week against ten weeks: comfortably early.
   expect(
     paceLabel(
@@ -95,7 +101,7 @@ test('the pace line says whether the tick rate lands before the exam', () => {
         projectedWeeksLeft: 3.2,
       }),
     ),
-  ).toBe('2.5 a week, 6.8 weeks before the exam')
+  ).toBe(`2.5 a week, done around ${shore}, 6.8 weeks before the exam`)
   // A tenth of a week either way still counts as on time.
   expect(
     paceLabel(
@@ -106,11 +112,21 @@ test('the pace line says whether the tick rate lands before the exam', () => {
         projectedWeeksLeft: 3,
       }),
     ),
-  ).toBe('3 a week, just in time for the exam')
-  // No exam date: the projection is quoted in weeks, not against a deadline.
-  expect(paceLabel(row({ tickedPerWeek: 2, projectedWeeksLeft: 4.5 }))).toBe(
-    '2 a week, 4.5 weeks to finish',
-  )
+  ).toBe(`3 a week, done around ${shore}, just in time for the exam`)
+  // No exam date: the landing date is the whole answer.
+  expect(
+    paceLabel(row({ tickedPerWeek: 2, projectedWeeksLeft: 4.5 })),
+  ).toBe(`2 a week, done around ${shore}`)
+  // Without a landing date the weeks still carry the projection.
+  expect(
+    paceLabel(
+      row({
+        tickedPerWeek: 2,
+        projectedWeeksLeft: 4.5,
+        projectedFinishDate: null,
+      }),
+    ),
+  ).toBe('2 a week, 4.5 weeks to finish')
   // Nothing left to tick, no ticks at all, or a subject started this week.
   expect(paceLabel(row({ chaptersLeft: 0, chaptersDone: 13 }))).toBeNull()
   expect(
@@ -152,10 +168,12 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   const scienceId = await makeSubject(app, 'Science', addDays(today, 21))
   // Three weeks of history, four chapters ticked inside the pace window.
   await tick(db, scienceId, science[0]!, 20)
-  for (const chapter of science.slice(1, 4)) await tick(db, scienceId, chapter, 2)
+  for (const chapter of science.slice(1, 4))
+    await tick(db, scienceId, chapter, 2)
 
   const englishId = await makeSubject(app, 'English', addDays(today, 70))
-  for (const chapter of english.slice(0, 9)) await tick(db, englishId, chapter, 1)
+  for (const chapter of english.slice(0, 9))
+    await tick(db, englishId, chapter, 1)
   // Well outside the window, so this tick must not lift the pace.
   await tick(db, englishId, english[9]!, 45)
 
@@ -163,14 +181,15 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
   const sheetEnglish = sheet.rows.find((r) => r.subjectId === englishId)!
 
-  // Science: four chapters over twenty days is 1.4 a week, and nine left takes
-  // 6.4 weeks against an exam three weeks away.
+  // Science: four chapters over twenty days is 1.4 a week, nine left takes
+  // 6.4 weeks, which lands nearly a month after the exam.
   expect(sheetScience.tickedRecently).toBe(4)
   expect(sheetScience.tickedPerWeek).toBe(1.4)
   expect(sheetScience.daysToExam).toBe(21)
   expect(sheetScience.weeksUntil).toBe(3)
   expect(sheetScience.chaptersLeft).toBe(science.length - 4)
   expect(sheetScience.projectedWeeksLeft).toBe(6.4)
+  expect(sheetScience.projectedFinishDate).toBe(landsOn(today, 6.4))
   expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
 
   // English: nine chapters in four weeks is 2.3 a week; the old tick is
@@ -182,11 +201,13 @@ test('the sheet projects the pace from the syllabus tick dates', async () => {
   // eight are left and the pace covers them in under four weeks.
   expect(sheetEnglish.chaptersLeft).toBe(english.length - 10)
   expect(sheetEnglish.projectedWeeksLeft).toBe(3.5)
+  expect(sheetEnglish.projectedFinishDate).toBe(landsOn(today, 3.5))
   expect(paceLabel(sheetEnglish)!.endsWith('before the exam')).toBe(true)
 
-  // The sheet's own pace is the same count, over the same window.
+  // The sheet's own pace is the same count, divided by the same weeks.
   expect(sheet.pace).toEqual({
     windowDays: PACE_WINDOW_DAYS,
+    days: PACE_WINDOW_DAYS,
     ticked: 13,
     perWeek: 3.3,
   })
@@ -217,13 +238,25 @@ test('a subject started this week gets no pace projection', async () => {
   expect(sheetScience.paceDays).toBe(1)
   expect(sheetScience.tickedRecently).toBe(1)
   expect(sheetScience.projectedWeeksLeft).toBeNull()
+  expect(sheetScience.projectedFinishDate).toBeNull()
   expect(paceLabel(sheetScience)).toBe('ticking for 1 day, too early to project')
 
   expect(sheetEnglish.paceDays).toBe(MIN_PACE_HISTORY_DAYS)
   // Two ticks over two weeks is one a week, not two ticks over four weeks.
   expect(sheetEnglish.tickedPerWeek).toBe(1)
-  expect(sheetEnglish.projectedWeeksLeft).not.toBeNull()
+  expect(sheetEnglish.projectedWeeksLeft).toBe(english.length - 2)
+  expect(sheetEnglish.projectedFinishDate).toBe(
+    landsOn(today, english.length - 2),
+  )
   expect(paceLabel(sheetEnglish)!.endsWith('after the exam')).toBe(true)
+
+  // The sheet-wide pace uses the same two weeks, so it is 4 over 2, not over 4.
+  expect(sheet.pace).toEqual({
+    windowDays: PACE_WINDOW_DAYS,
+    days: MIN_PACE_HISTORY_DAYS,
+    ticked: 3,
+    perWeek: 1.5,
+  })
 })
 
 test('the pace divides by the history it trusts, not by the whole window', async () => {
@@ -235,7 +268,8 @@ test('the pace divides by the history it trusts, not by the whole window', async
   // Four chapters, one a fortnight ago and three yesterday.
   const scienceId = await makeSubject(app, 'Science', addDays(today, 21))
   await tick(db, scienceId, science[0]!, MIN_PACE_HISTORY_DAYS)
-  for (const chapter of science.slice(1, 4)) await tick(db, scienceId, chapter, 1)
+  for (const chapter of science.slice(1, 4))
+    await tick(db, scienceId, chapter, 1)
 
   const sheet = await sheetFor(app, today)
   const sheetScience = sheet.rows.find((r) => r.subjectId === scienceId)!
@@ -247,5 +281,14 @@ test('the pace divides by the history it trusts, not by the whole window', async
   expect(sheetScience.tickedPerWeek).toBe(2)
   expect(sheetScience.chaptersLeft).toBe(science.length - 4)
   expect(sheetScience.projectedWeeksLeft).toBe(4.5)
+  expect(sheetScience.projectedFinishDate).toBe(landsOn(today, 4.5))
   expect(paceLabel(sheetScience)!.endsWith('after the exam')).toBe(true)
+
+  // One subject, one tick history: the sheet's figure is the same two weeks.
+  expect(sheet.pace).toEqual({
+    windowDays: PACE_WINDOW_DAYS,
+    days: MIN_PACE_HISTORY_DAYS,
+    ticked: 4,
+    perWeek: 2,
+  })
 })

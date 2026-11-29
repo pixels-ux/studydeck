@@ -58,12 +58,19 @@ export function paceLabel(row: RevisionSheetRow): string | null {
     return 'no chapters ticked recently'
   }
   const pace = `${row.tickedPerWeek} a week`
-  if (typeof row.daysToExam !== 'number')
-    return `${pace}, ${weeksText(row.projectedWeeksLeft)} to finish`
+  // The date is the concrete answer; the exam verdict explains it.
+  const lands = row.projectedFinishDate
+    ? `done around ${fmtDate(row.projectedFinishDate)}`
+    : `${weeksText(row.projectedWeeksLeft)} to finish`
+  if (typeof row.daysToExam !== 'number') return `${pace}, ${lands}`
   const margin = row.weeksUntil - row.projectedWeeksLeft
-  if (margin >= 0.5) return `${pace}, ${weeksText(margin)} before the exam`
-  if (margin <= -0.5) return `${pace}, ${weeksText(-margin)} after the exam`
-  return `${pace}, just in time for the exam`
+  const verdict =
+    margin >= 0.5
+      ? `${weeksText(margin)} before the exam`
+      : margin <= -0.5
+        ? `${weeksText(-margin)} after the exam`
+        : 'just in time for the exam'
+  return `${pace}, ${lands}, ${verdict}`
 }
 
 /** How full the chapter bar is; a subject with no syllabus reads as empty. */

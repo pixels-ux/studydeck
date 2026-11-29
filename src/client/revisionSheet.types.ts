@@ -22,11 +22,16 @@ export type RevisionSheetRow = {
   /** Weeks the chapters left take at that pace, or null at a standstill or
    * when the subject is too new to have a habit yet. */
   projectedWeeksLeft: number | null
+  /** The date those chapters land at that pace, or null without one. */
+  projectedFinishDate: string | null
 }
 
-/** The ticking pace for the whole sheet, over the window it is measured in. */
+/** The ticking pace for the whole sheet, over the history it is divided by. */
 export type RevisionSheetPace = {
+  /** The longest the pacing window ever is. */
   windowDays: number
+  /** Days of history the per-week figure is divided by, at most windowDays. */
+  days: number
   ticked: number
   perWeek: number
 }

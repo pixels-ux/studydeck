@@ -98,9 +98,11 @@ export default function RevisionSheet({
           {pace.ticked > 0
             ? ` You ticked ${pace.ticked} chapter${
                 pace.ticked === 1 ? '' : 's'
-              } in the last ${pace.windowDays / 7} weeks — ${
-                pace.perWeek
-              } a week.`
+              } in the last ${
+                pace.days >= pace.windowDays
+                  ? `${pace.windowDays / 7} weeks`
+                  : `${pace.days} days`
+              }${pace.perWeek > 0 ? ` — ${pace.perWeek} a week` : ''}.`
             : ` No chapters ticked in the last ${
                 pace.windowDays / 7
               } weeks, so this is all projected from the exam dates.`}
@@ -207,10 +209,11 @@ export default function RevisionSheet({
           A subject turns behind with two or more overdue tasks, or with a
           chapter left and the exam a week away. Hours a week spread the
           chapters left over the weeks until that exam, and only count once an
-          exam date is set. The pace line counts the chapters you ticked in the
-          last {pace.windowDays / 7} weeks and projects the chapters left at
-          that rate, so a subject can be behind on hours and still finish early
-          at the pace you are actually keeping.
+          exam date is set. The pace line counts the chapters you ticked
+          recently, divides by the weeks of history it has — at most{' '}
+          {pace.windowDays / 7} — and projects the date the chapters left land
+          at that rate, so a subject can be behind on hours and still finish
+          early at the pace you are actually keeping.
         </p>
       </section>
     </div>

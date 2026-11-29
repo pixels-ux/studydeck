@@ -22,6 +22,7 @@ export function useRevisionSheet(
   const [rows, setRows] = useState<RevisionSheetRow[]>([])
   const [pace, setPace] = useState<RevisionSheetPace>({
     windowDays: PACE_WINDOW_DAYS,
+    days: PACE_WINDOW_DAYS,
     ticked: 0,
     perWeek: 0,
   })

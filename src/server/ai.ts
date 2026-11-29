@@ -1,3 +1,4 @@
+import { localToday } from '../shared/today.ts'
 import { AiError, type Provider } from './providers.ts'
 import type { SqlDatabase } from './sql'
 
@@ -368,7 +369,7 @@ export async function usedAi(
   db: SqlDatabase,
   owner: string,
 ): Promise<number> {
-  const day = new Date().toISOString().slice(0, 10)
+  const day = localToday()
   const row = await db
     .prepare('SELECT count FROM ai_usage WHERE owner_sub = ? AND day = ?')
     .bind(owner, day)
@@ -382,7 +383,7 @@ export async function consumeAi(
 ): Promise<{ ok: boolean; remaining: number }> {
   const used = await usedAi(db, owner)
   if (used >= AI_DAILY_LIMIT) return { ok: false, remaining: 0 }
-  const day = new Date().toISOString().slice(0, 10)
+  const day = localToday()
   await db
     .prepare(
       'INSERT INTO ai_usage (owner_sub, day, count) VALUES (?, ?, 1) ON CONFLICT(owner_sub, day) DO UPDATE SET count = count + 1',

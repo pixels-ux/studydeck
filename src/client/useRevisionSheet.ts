@@ -7,13 +7,15 @@ import type {
 
 /**
  * The revision sheet for the open notebook, counted from the date on screen so
- * the server and the page never disagree about which day it is. The key is the
- * notebook id, so switching books loads that book's sheet; a failed request
+ * the server and the page never disagree about which day it is. It also asks
+ * again whenever the workspace's revision version moves, so ticking a chapter
+ * or closing a task updates the sheet without a reload. A failed request
  * leaves it empty.
  */
 export function useRevisionSheet(
   notebookId: string,
   today: string,
+  revisionVersion: number,
 ): RevisionSheetRow[] {
   const [rows, setRows] = useState<RevisionSheetRow[]>([])
   useEffect(() => {
@@ -30,6 +32,6 @@ export function useRevisionSheet(
     return () => {
       active = false
     }
-  }, [notebookId, today])
+  }, [notebookId, today, revisionVersion])
   return rows
 }

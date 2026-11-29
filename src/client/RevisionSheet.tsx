@@ -18,9 +18,9 @@ export default function RevisionSheet({
 }: {
   onNavigate: (tab: Tab) => void
 }) {
-  const { data } = useWorkspace()
+  const { data, revisionVersion } = useWorkspace()
   const today = todayISO()
-  const rows = useRevisionSheet(data.notebookId, today)
+  const rows = useRevisionSheet(data.notebookId, today, revisionVersion)
 
   // What the week in review says each subject lost to evenings never checked
   // in, so plan and reality sit on the same row.

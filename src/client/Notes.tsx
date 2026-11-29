@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Note, NoteInput } from '../shared/types'
-import { fmtDate } from './dates'
+import { fmtDate, isoOf } from './dates'
 import Revision from './Revision'
 import { revisionKindOf } from './revision'
 import { useWorkspace } from './workspace'
@@ -189,7 +189,8 @@ export default function Notes({
                   </span>
                   <span className="note-item-body">{note.body.slice(0, 90)}</span>
                   <span className="note-item-foot">
-                    {subjectName(note.subjectId)} · {fmtDate(new Date(note.updatedAt).toISOString().slice(0, 10))}
+                    {subjectName(note.subjectId)} ·{' '}
+                    {fmtDate(isoOf(new Date(note.updatedAt)))}
                   </span>
                 </button>
               </li>

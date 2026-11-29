@@ -39,7 +39,7 @@ function taskInput(task: Task, done: boolean) {
 }
 
 export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void }) {
-  const { data, saveTask } = useWorkspace()
+  const { data, saveTask, revisionVersion } = useWorkspace()
   const today = todayISO()
   const weekday = dayIndexOf(today)
   const now = minutesNow()
@@ -97,7 +97,7 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     .sort((a, b) => a.subject.examDate.localeCompare(b.subject.examDate))
     .slice(0, 3)
 
-  const sheetRows = useRevisionSheet(data.notebookId, today)
+  const sheetRows = useRevisionSheet(data.notebookId, today, revisionVersion)
 
   return (
     <div className="stack">

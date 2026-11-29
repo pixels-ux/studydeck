@@ -1,3 +1,4 @@
+import { localToday } from '../shared/today.ts'
 import type { Entry } from '../shared/types'
 
 const MINUTES_PER_DAY = 24 * 60
@@ -79,7 +80,7 @@ export function timetableFile(entries: Entry[], now = new Date()): string {
   return `${lines.join('\r\n')}\r\n`
 }
 
-/** Used by the route to name the file after the day it was taken. */
+/** Used by the route to name the file after the local day it was taken. */
 export function calendarFileName(now = new Date()): string {
-  return `studydeck-${now.toISOString().slice(0, 10)}.ics`
+  return `studydeck-${localToday(now)}.ics`
 }

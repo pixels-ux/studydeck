@@ -28,6 +28,11 @@ import { api, rememberNotebook } from './api'
 
 export type Workspace = {
   data: WorkspaceData
+  /**
+   * Bumped whenever a chapter, task or exam date changes, so the revision
+   * sheet asks again instead of showing what was true before the tick.
+   */
+  revisionVersion: number
   saveSubject: (input: SubjectInput, id?: string) => Promise<Subject>
   deleteSubject: (id: string) => Promise<void>
   saveEntry: (input: EntryInput, id?: string) => Promise<Entry>
@@ -75,6 +80,11 @@ export function WorkspaceProvider({
   children: ReactNode
 }) {
   const [data, setData] = useState<WorkspaceData>(initial)
+  const [revisionVersion, setRevisionVersion] = useState(0)
+  const bumpRevision = useCallback(
+    () => setRevisionVersion((version) => version + 1),
+    [],
+  )
 
   const saveSubject = useCallback(async (input: SubjectInput, id?: string) => {
     const result = await api<{ subject: Subject }>(
@@ -89,8 +99,9 @@ export function WorkspaceProvider({
           )
         : [...current.subjects, result.subject],
     }))
+    bumpRevision()
     return result.subject
-  }, [])
+  }, [bumpRevision])
 
   const deleteSubject = useCallback(async (id: string) => {
     await api<{ ok: boolean }>(`/api/subjects/${id}`, { method: 'DELETE' })
@@ -114,7 +125,8 @@ export function WorkspaceProvider({
       ),
       syllabus: current.syllabus.filter((tick) => tick.subjectId !== id),
     }))
-  }, [])
+    bumpRevision()
+  }, [bumpRevision])
 
   const toggleChapter = useCallback(
     async (subjectId: string, chapter: string, done: boolean) => {
@@ -136,8 +148,9 @@ export function WorkspaceProvider({
             : others,
         }
       })
+      bumpRevision()
     },
-    [],
+    [bumpRevision],
   )
 
   const saveEntry = useCallback(async (input: EntryInput, id?: string) => {
@@ -210,8 +223,9 @@ export function WorkspaceProvider({
         ? current.tasks.map((task) => (task.id === id ? result.task : task))
         : [result.task, ...current.tasks],
     }))
+    bumpRevision()
     return result.task
-  }, [])
+  }, [bumpRevision])
 
   const deleteTask = useCallback(async (id: string) => {
     await api<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' })
@@ -219,7 +233,8 @@ export function WorkspaceProvider({
       ...current,
       tasks: current.tasks.filter((task) => task.id !== id),
     }))
-  }, [])
+    bumpRevision()
+  }, [bumpRevision])
 
   const saveNote = useCallback(async (input: NoteInput, id?: string) => {
     const result = await api<{ note: Note }>(
@@ -320,13 +335,15 @@ export function WorkspaceProvider({
       body: payload,
     })
     setData(result)
-  }, [])
+    bumpRevision()
+  }, [bumpRevision])
 
   const refresh = useCallback(async () => {
     const next = await api<WorkspaceData>('/api/data')
     rememberNotebook(next.notebookId)
     setData(next)
-  }, [])
+    bumpRevision()
+  }, [bumpRevision])
 
   const switchNotebook = useCallback(
     async (id: string) => {
@@ -378,6 +395,7 @@ export function WorkspaceProvider({
   const value = useMemo<Workspace>(
     () => ({
       data,
+      revisionVersion,
       saveSubject,
       deleteSubject,
       saveEntry,
@@ -406,6 +424,7 @@ export function WorkspaceProvider({
     }),
     [
       data,
+      revisionVersion,
       saveSubject,
       deleteSubject,
       saveEntry,

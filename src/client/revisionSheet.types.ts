@@ -9,6 +9,8 @@ export type RevisionSheetRow = {
   weeksUntil: number
   overdueTasks: number
   mistakes: number
+  /** The same weighted score the Subject health page ranks by. */
+  score: number
   status: 'clear' | 'watch' | 'behind'
   revisionHoursPerWeek: number
 }

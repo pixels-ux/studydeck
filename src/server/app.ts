@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { syllabusBrief, unitsFor } from '../shared/curriculum.ts'
 import {
+  behindScore,
   round1,
   studyHoursPerWeek,
   subjectStatus,
@@ -3630,8 +3631,15 @@ export function createApp(
           t.due_date < today,
       ).length
       const mistakes = mistakesBySubject.get(subj.id) ?? 0
-      // The same rule the Subject health page uses. The sheet has no score and
-      // no "steady", so a subject is clear, behind or watch.
+      // The same score and rule the Subject health page uses, so the two pages
+      // rank a subject the same way. The sheet has no "steady", so a row is
+      // clear, behind or watch.
+      const score = behindScore({
+        chaptersLeft,
+        overdue: overdueTasks,
+        daysToExam,
+        mistakes,
+      })
       const status = subjectStatus({
         chaptersLeft,
         overdue: overdueTasks,
@@ -3652,17 +3660,23 @@ export function createApp(
         weeksUntil: round1(weeks),
         overdueTasks,
         mistakes,
+        score,
         status,
         revisionHoursPerWeek,
       }
     })
-    // Sort by status priority then by exam proximity.
-    const statusOrder: Record<string, number> = { behind: 0, watch: 1, clear: 2 }
-    rows.sort((a, b) =>
-      (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9) ||
-      (a.daysToExam === '—' ? 9999 : Number(a.daysToExam)) -
-        (b.daysToExam === '—' ? 9999 : Number(b.daysToExam)) ||
-      a.subjectName.localeCompare(b.subjectName),
+    // The same order the Subject health page uses: furthest behind by score
+    // first, then the nearest exam, then the name.
+    rows.sort(
+      (a, b) =>
+        b.score - a.score ||
+        (a.daysToExam === '—'
+          ? Number.POSITIVE_INFINITY
+          : Number(a.daysToExam)) -
+          (b.daysToExam === '—'
+            ? Number.POSITIVE_INFINITY
+            : Number(b.daysToExam)) ||
+        a.subjectName.localeCompare(b.subjectName),
     )
     return c.json({ rows, today })
   })

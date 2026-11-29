@@ -5,6 +5,7 @@ import Health from './Health'
 import Home from './Home'
 import Library from './Library'
 import Notes from './Notes'
+import RevisionSheet from './RevisionSheet'
 import Review from './Review'
 import Settings from './Settings'
 import Setup from './Setup'
@@ -19,6 +20,7 @@ import { useWorkspace } from './workspace'
 export type Tab =
   | 'today'
   | 'health'
+  | 'revision'
   | 'review'
   | 'timetable'
   | 'work'
@@ -34,6 +36,11 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
     id: 'health',
     label: 'Subject health',
     hint: 'Where tonight’s study should go',
+  },
+  {
+    id: 'revision',
+    label: 'Revision sheet',
+    hint: 'Chapters left, hours a week and what to study first',
   },
   { id: 'review', label: 'Review', hint: 'Flashcards due today' },
   { id: 'timetable', label: 'Timetable', hint: 'Your week and revision plan' },
@@ -326,6 +333,7 @@ export default function Shell() {
             <>
               {tab === 'today' && <Home onNavigate={go} />}
               {tab === 'health' && <Health onNavigate={go} />}
+              {tab === 'revision' && <RevisionSheet onNavigate={go} />}
               {tab === 'review' && <Review onNavigate={go} />}
               {tab === 'timetable' && <Timetable />}
               {tab === 'work' && (

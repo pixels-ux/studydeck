@@ -24,6 +24,10 @@ const json = async <T,>(response: Response): Promise<T> =>
 const data = async (app: ReturnType<typeof createApp>) =>
   (await (await call(app, '/api/data')).json()) as WorkspaceData
 
+/** A date that many days from today, so an exam distance stays exact. */
+const daysFromToday = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
+
 type RevisionSheetRow = {
   subjectId: string
   subjectName: string
@@ -256,11 +260,12 @@ test('revision sheet marks a near-exam subject as behind and a chapters-left no-
 
   // Science at class 10 has NCERT chapters; leave one chapter unticked with a
   // near exam (6 days away) so the endpoint flips it to behind via exam proximity.
+  const nearExam = daysFromToday(6)
   const science = await call(app, '/api/subjects', 'POST', {
     name: 'Science',
     color: '#6a7f3f',
     teacher: 'Ms. Rao',
-    examDate: '2026-12-04',
+    examDate: nearExam,
   })
   const scienceBody = await science.json()
   expect(scienceBody.subject.name).toBe('Science')
@@ -314,7 +319,7 @@ test('revision sheet marks a near-exam subject as behind and a chapters-left no-
   expect(scienceRow.chaptersTotal).toBe(scienceUnits.length)
   expect(scienceRow.chaptersDone).toBe(scienceDone)
   expect(scienceRow.chaptersLeft).toBe(scienceUnits.length - scienceDone)
-  expect(scienceRow.examDate).toBe('2026-12-04')
+  expect(scienceRow.examDate).toBe(nearExam)
   expect(scienceRow.daysToExam).toBe(6)
   expect(scienceRow.overdueTasks).toBe(0)
   expect(scienceRow.mistakes).toBe(0)
@@ -343,11 +348,12 @@ test('revision sheet computes a deterministic revision hours per week for a near
   const app = createApp(db, {})
 
   // Science at class 10: 13 NCERT chapters, 1 ticked, exam in 6 days.
+  const nearExam = daysFromToday(6)
   const science = await call(app, '/api/subjects', 'POST', {
     name: 'Science',
     color: '#6a7f3f',
     teacher: 'Ms. Rao',
-    examDate: '2026-12-04',
+    examDate: nearExam,
   })
   const scienceBody = await science.json()
   expect(scienceBody.subject.name).toBe('Science')
@@ -376,7 +382,7 @@ test('revision sheet computes a deterministic revision hours per week for a near
   expect(scienceRow.chaptersTotal).toBe(scienceUnits.length)
   expect(scienceRow.chaptersDone).toBe(scienceDone)
   expect(scienceRow.chaptersLeft).toBe(scienceUnits.length - scienceDone)
-  expect(scienceRow.examDate).toBe('2026-12-04')
+  expect(scienceRow.examDate).toBe(nearExam)
   expect(scienceRow.daysToExam).toBe(6)
   expect(scienceRow.revisionHoursPerWeek).toBe(7)
 

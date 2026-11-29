@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useState } from 'react'
+import { useMemo } from 'react'
 import { unitsFor } from '../shared/curriculum'
 import type { Task } from '../shared/types'
 import type { Tab } from './Shell'
@@ -19,8 +19,13 @@ import DayCheckin from './DayCheckin'
 import SessionTimer from './SessionTimer'
 import { weekReview } from './weekReview'
 import { useWorkspace } from './workspace'
-import type { RevisionSheetRow } from './revisionSheet.types'
-import type { RevisionSheetResponse } from './revisionSheet.types'
+import { useRevisionSheet } from './useRevisionSheet'
+import {
+  chaptersLabel,
+  chaptersPercent,
+  examLabel,
+  REVISION_STATUS,
+} from './revisionSheetView'
 
 function taskInput(task: Task, done: boolean) {
   return {
@@ -92,28 +97,7 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     .sort((a, b) => a.subject.examDate.localeCompare(b.subject.examDate))
     .slice(0, 3)
 
-  const [revisionSheetData, setRevisionSheetData] = useState<{
-    rows: RevisionSheetRow[]
-  }>({ rows: [] })
-  useEffect(() => {
-    let active = true
-    fetch('/api/revision-sheet')
-      .then((r) => r.json())
-      .then((
-        body,
-      ) => {
-        if (!active) return
-        const sheet = body as RevisionSheetResponse | null
-        const rows = sheet?.rows ?? []
-        if (rows.length) setRevisionSheetData({ rows })
-      })
-      .catch(() => {
-        // Leave rows empty when the endpoint is unavailable.
-      })
-    return () => {
-      active = false
-    }
-  }, [today])
+  const sheetRows = useRevisionSheet(data.notebookId)
 
   return (
     <div className="stack">
@@ -439,63 +423,63 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
         )}
       </section>
 
-      {revisionSheetData.rows.length ? (
+      {sheetRows.length ? (
         <section className="card">
           <div className="card-head">
             <h3>Revision sheet</h3>
-            <span className="count">{revisionSheetData.rows.length} subject{revisionSheetData.rows.length === 1 ? '' : 's'}</span>
+            <button
+              className="btn ghost small"
+              onClick={() => onNavigate('revision')}
+            >
+              Full sheet
+            </button>
           </div>
           <p className="muted">
-            Sorted by urgency: the most behind first, then exam proximity.
+            The three most urgent subjects. The full sheet has the chapters
+            left, the hours a week and the evenings you skipped.
           </p>
-          <ul className="revision-rows">
-            {revisionSheetData.rows.map((row) => (
-              <li key={row.subjectId} className="revision-row">
-                <span
-                  className="subject-dot"
-                  style={{ background: data.subjects.find((s) => s.id === row.subjectId)?.color ?? '#5f6d5f' }}
-                />
-                <div className="revision-main">
-                  <div className="revision-head">
-                    <strong>{row.subjectName}</strong>
-                    <span className={`health-chip is-${row.status}`}>
-                      {row.status}
-                    </span>
-                  </div>
-                  <span className="muted">
-                    {row.chaptersLeft === 0
-                      ? row.chaptersTotal === 0
-                        ? 'No chapters set'
-                        : `All ${row.chaptersTotal} chapters ticked`
-                      : `${row.chaptersLeft} of ${row.chaptersTotal} chapter${row.chaptersTotal === 1 ? '' : 's'} left`}
-                    {' · '}
-                    {row.examDate === '—'
-                      ? 'no exam set'
-                      : `exam ${fmtDate(row.examDate)}`}
-                    {row.overdueTasks > 0 ? ` · ${row.overdueTasks} overdue task${row.overdueTasks === 1 ? '' : 's'}` : ''}
-                    {row.mistakes > 0 ? ` · ${row.mistakes} card${row.mistakes === 1 ? '' : 's'} to retry` : ''}
-                  </span>
-                </div>
-                <span className="revision-bar">
+          <ul className="health-rows">
+            {sheetRows.slice(0, 3).map((row) => {
+              const tone = REVISION_STATUS[row.status]
+              return (
+                <li key={row.subjectId} className="health-row">
                   <span
+                    className="subject-dot"
                     style={{
-                      width: `${Math.min(100, Math.round((row.chaptersDone / Math.max(1, row.chaptersTotal)) * 100))}%`,
-                      background:
-                        row.status === 'behind'
-                          ? '#b25b3a'
-                          : row.status === 'watch'
-                            ? '#c98a2b'
-                            : '#3f6b52',
+                      background: subject(row.subjectId)?.color ?? '#5f6d5f',
                     }}
                   />
-                </span>
-                <span className="revision-hours">
-                  {row.revisionHoursPerWeek > 0
-                    ? `${row.revisionHoursPerWeek}h/wk`
-                    : '—'}
-                </span>
-              </li>
-            ))}
+                  <div className="health-main">
+                    <div className="health-head">
+                      <strong>{row.subjectName}</strong>
+                      <span className={`health-chip is-${row.status}`}>
+                        {tone.label}
+                      </span>
+                    </div>
+                    <span className="health-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width: `${chaptersPercent(row)}%`,
+                          background: tone.bar,
+                        }}
+                      />
+                    </span>
+                    <span className="health-note">
+                      {chaptersLabel(row)} · {examLabel(row)}
+                      {row.overdueTasks > 0
+                        ? ` · ${row.overdueTasks} overdue task${row.overdueTasks === 1 ? '' : 's'}`
+                        : ''}
+                      {row.mistakes > 0
+                        ? ` · ${row.mistakes} card${row.mistakes === 1 ? '' : 's'} to retry`
+                        : ''}
+                      {row.revisionHoursPerWeek > 0
+                        ? ` · ${row.revisionHoursPerWeek}h a week`
+                        : ''}
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         </section>
       ) : null}

@@ -18,7 +18,7 @@ import type {
   Subject,
   Task,
 } from '../shared/types'
-import type { SqlDatabase } from './sql'
+import type { SqlDatabase, SqlStatement } from './sql'
 
 /**
  * The timer's rows: one per block per evening, pointing at the block itself.
@@ -269,8 +269,18 @@ export async function migrate(db: SqlDatabase): Promise<void> {
   await db.batch(statements)
 }
 
-/** A table that has to point at a parent, and the rows a rebuild cannot keep. */
-type Key = { table: string; parents: string[]; orphans: string }
+/**
+ * A table that has to point at a parent, with what a rebuild does to the rows
+ * the new key would not take as they are.
+ */
+type Key = {
+  table: string
+  parents: string[]
+  /** Rows the key would refuse, which go. */
+  purge?: string
+  /** A reference the key would clear, so the row stays and loses the id. */
+  unfiles?: { column: string; parent: string }
+}
 
 /** The rows a table has left pointing at a parent that is gone. */
 const missingParent = (column: string, parent: string) =>
@@ -279,13 +289,15 @@ const missingParent = (column: string, parent: string) =>
 const filedSubject = (table: string): Key => ({
   table,
   parents: ['subjects'],
-  orphans: missingParent('subject_id', 'subjects'),
+  // The key clears this one, so an old row keeps its work and loses the id.
+  unfiles: { column: 'subject_id', parent: 'subjects' },
 })
 
 const filedNote = (table: string): Key => ({
   table,
   parents: ['study_notes'],
-  orphans: missingParent('note_id', 'study_notes'),
+  // The key deletes these with their deck, so only the ones with a deck stay.
+  purge: missingParent('note_id', 'study_notes'),
 })
 
 /**
@@ -301,16 +313,16 @@ const KEYS: Key[] = [
   {
     table: 'syllabus_progress',
     parents: ['subjects'],
-    orphans: 'subject_id NOT IN (SELECT id FROM subjects)',
+    purge: 'subject_id NOT IN (SELECT id FROM subjects)',
   },
   // The timer's row goes with its block, and keeps no subject of its own.
   {
     table: 'study_sessions',
     parents: ['entries', 'subjects'],
-    orphans: `${missingParent('entry_id', 'entries')} OR ${missingParent(
-      'subject_id',
-      'subjects',
-    )}`,
+    // Minutes with no block to point at are dropped; a subject that is gone
+    // only unfiles them.
+    purge: missingParent('entry_id', 'entries'),
+    unfiles: { column: 'subject_id', parent: 'subjects' },
   },
   filedNote('card_reviews'),
   filedNote('review_log'),
@@ -327,9 +339,9 @@ function tableDdl(table: string, name = table): string {
 
 /**
  * A file written before a table carried its keys holds one SQLite will not
- * take a foreign key onto, so the table is rebuilt once. Rows whose parent is
- * already gone are dropped instead of copied: the new key would refuse them,
- * and nothing could read them anyway.
+ * take a foreign key onto, so the table is rebuilt once. What happens to a row
+ * whose parent is already gone is the new key's own doing: a reference it
+ * would clear is cleared, and a row it would refuse is not copied.
  */
 async function keyTables(db: SqlDatabase): Promise<void> {
   const pending: Key[] = []
@@ -354,8 +366,22 @@ async function keyTables(db: SqlDatabase): Promise<void> {
           .all<{ name: string }>()
       ).results.map((column) => column.name)
       const list = columns.join(', ')
+      // A row the key would clear is kept and unfiled; one it would refuse
+      // (a deck's history, a tick) goes before the copy.
+      const settle: SqlStatement[] = []
+      if (key.purge)
+        settle.push(db.prepare(`DELETE FROM ${key.table} WHERE ${key.purge}`))
+      if (key.unfiles)
+        settle.push(
+          db.prepare(
+            `UPDATE ${key.table} SET ${key.unfiles.column} = NULL WHERE ${missingParent(
+              key.unfiles.column,
+              key.unfiles.parent,
+            )}`,
+          ),
+        )
       await db.batch([
-        db.prepare(`DELETE FROM ${key.table} WHERE ${key.orphans}`),
+        ...settle,
         db.prepare(`DROP TABLE IF EXISTS ${staged}`),
         db.prepare(tableDdl(key.table, staged)),
         db.prepare(

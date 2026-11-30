@@ -408,6 +408,30 @@ function insertEntry(
     )
 }
 
+/**
+ * The first subject a write names that this notebook does not own, or null. A
+ * body can carry an id deleted in another tab, or one from another notebook;
+ * the key would refuse the write, so the request is turned away plainly.
+ */
+async function missingSubject(
+  db: SqlDatabase,
+  owner: string,
+  ids: (string | null)[],
+): Promise<string | null> {
+  const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))]
+  if (wanted.length === 0) return null
+  const rows = await db
+    .prepare(
+      `SELECT id FROM subjects WHERE owner_sub = ? AND id IN (${wanted
+        .map(() => '?')
+        .join(', ')})`,
+    )
+    .bind(owner, ...wanted)
+    .all<{ id: string }>()
+  const held = new Set(rows.results.map((row) => row.id))
+  return wanted.find((id) => !held.has(id)) ?? null
+}
+
 /*
  * Reading a backup back in. Every row is held to the same limits as a typed
  * row, then merged with what is already here: an id that exists, a day that
@@ -2351,6 +2375,8 @@ export function createApp(
         { error: 'Check the day, start and finish times for that block.' },
         400,
       )
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `INSERT INTO entries (id, owner_sub, subject_id, title, kind, day, start_min, end_min, room, plan, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${entryColumns}`,
@@ -2380,6 +2406,8 @@ export function createApp(
         { error: 'Check the day, start and finish times for that block.' },
         400,
       )
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `UPDATE entries SET subject_id = ?, title = ?, kind = ?, day = ?, start_min = ?, end_min = ?, room = ?, plan = ?, date = ? WHERE id = ? AND owner_sub = ? RETURNING ${entryColumns}`,
@@ -2433,6 +2461,8 @@ export function createApp(
       inputs.push(parsed)
     }
     const owner = c.get('owner')
+    if (await missingSubject(db, owner, inputs.map((input) => input.subjectId)))
+      return c.json({ error: 'Subject not found.' }, 404)
     // The plan being replaced carries the timer's minutes; the schema's key
     // takes those rows with the blocks they point at.
     await db
@@ -2462,6 +2492,8 @@ export function createApp(
     const input = body ? parseTask(body) : null
     if (!input)
       return c.json({ error: 'A task needs a title of 120 characters or fewer.' }, 400)
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `INSERT INTO tasks (id, owner_sub, subject_id, title, due_date, priority, done, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${taskColumns}`,
@@ -2485,6 +2517,8 @@ export function createApp(
     const body = await readBody(c.req.raw)
     const input = body ? parseTask(body) : null
     if (!input) return c.json({ error: 'That task could not be saved.' }, 400)
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `UPDATE tasks SET subject_id = ?, title = ?, due_date = ?, priority = ?, done = ?, details = ? WHERE id = ? AND owner_sub = ? RETURNING ${taskColumns}`,
@@ -2523,6 +2557,8 @@ export function createApp(
         { error: 'Write a note of up to 8,000 characters before saving.' },
         400,
       )
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const now = Date.now()
     const row = await db
       .prepare(
@@ -2549,6 +2585,8 @@ export function createApp(
         { error: 'Write a note of up to 8,000 characters before saving.' },
         400,
       )
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `UPDATE study_notes SET subject_id = ?, title = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${noteColumns}`,
@@ -2639,13 +2677,8 @@ export function createApp(
         },
         400,
       )
-    if (input.subjectId) {
-      const owned = await db
-        .prepare('SELECT id FROM subjects WHERE id = ? AND owner_sub = ?')
-        .bind(input.subjectId, c.get('owner'))
-        .first()
-      if (!owned) return c.json({ error: 'Subject not found.' }, 404)
-    }
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const count = await db
       .prepare('SELECT COUNT(*) AS total FROM sources WHERE owner_sub = ?')
       .bind(c.get('owner'))
@@ -2681,6 +2714,8 @@ export function createApp(
         },
         400,
       )
+    if (await missingSubject(db, c.get('owner'), [input.subjectId]))
+      return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
         `UPDATE sources SET subject_id = ?, title = ?, origin = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${sourceColumns}`,
@@ -3289,6 +3324,8 @@ export function createApp(
       inputs.push(parsed)
     }
     const owner = c.get('owner')
+    if (await missingSubject(db, owner, inputs.map((input) => input.subjectId)))
+      return c.json({ error: 'Subject not found.' }, 404)
     // Only this day's blocks are replaced, so only their minutes go with them.
     await db
       .prepare(

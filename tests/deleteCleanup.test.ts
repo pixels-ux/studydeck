@@ -637,6 +637,9 @@ test('an older file gets the keys without losing the rows they allow', async () 
       'CREATE TABLE study_notes (id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, subject_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
     ),
     db.prepare(
+      "CREATE TABLE tasks (id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, subject_id TEXT, title TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', priority TEXT NOT NULL DEFAULT 'normal', done INTEGER NOT NULL DEFAULT 0, details TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+    ),
+    db.prepare(
       `CREATE TABLE card_reviews (owner_sub TEXT NOT NULL, note_id TEXT NOT NULL, card_key TEXT NOT NULL, due_date TEXT NOT NULL, interval_days INTEGER NOT NULL DEFAULT 0, ease INTEGER NOT NULL DEFAULT 250, lapses INTEGER NOT NULL DEFAULT 0, last_result TEXT NOT NULL DEFAULT '', reviewed_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_sub, note_id, card_key))`,
     ),
     db.prepare(
@@ -656,6 +659,12 @@ test('an older file gets the keys without losing the rows they allow', async () 
     ),
     db.prepare(
       "INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES ('note-1', 'local', 'sub-1', 'Deck', 'Q: a?' || char(10) || 'A: b.', 2, 2)",
+    ),
+    db.prepare(
+      "INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES ('note-2', 'local', 'gone', 'Old note', 'Still worth keeping.', 2, 2)",
+    ),
+    db.prepare(
+      "INSERT INTO tasks (id, owner_sub, subject_id, title, created_at) VALUES ('task-1', 'local', 'gone', 'Old task', 2)",
     ),
     db.prepare(
       "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date) VALUES ('local', 'note-1', 'abc', '2026-11-30')",
@@ -682,7 +691,7 @@ test('an older file gets the keys without losing the rows they allow', async () 
     (
       await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>()
     )?.n
-  expect(await rows('study_notes')).toBe(1)
+  expect(await rows('study_notes')).toBe(2)
   expect(await rows('card_reviews')).toBe(1)
   expect(await rows('review_log')).toBe(1)
   // The keys arrived, on the tables that were taken apart to get them.
@@ -695,14 +704,39 @@ test('an older file gets the keys without losing the rows they allow', async () 
   expect(await keyOn('entries')).toContain('subjects')
   expect(await keyOn('study_notes')).toContain('subjects')
   expect(await keyOn('card_reviews')).toContain('study_notes')
-  // The rows pointing at nothing did not survive.
+  // A subject that is gone unfiles the rows that name it instead of deleting
+  // them: the block, the task and the old note keep their work.
   expect(
-    (await db.prepare('SELECT id FROM entries').all<{ id: string }>()).results,
-  ).toEqual([{ id: 'kept' }])
+    (
+      await db
+        .prepare('SELECT id, subject_id FROM entries ORDER BY id')
+        .all<{ id: string; subject_id: string | null }>()
+    ).results,
+  ).toEqual([
+    { id: 'kept', subject_id: 'sub-1' },
+    { id: 'orphan', subject_id: null },
+  ])
+  expect(
+    (
+      await db
+        .prepare('SELECT subject_id FROM tasks')
+        .all<{ subject_id: string | null }>()
+    ).results,
+  ).toEqual([{ subject_id: null }])
+  expect(
+    (
+      await db
+        .prepare("SELECT subject_id FROM study_notes WHERE id = 'note-2'")
+        .all<{ subject_id: string | null }>()
+    ).results,
+  ).toEqual([{ subject_id: null }])
+  // A tick and a deck's history have nothing left to keep, so those go.
   expect(await rows('syllabus_progress')).toBe(0)
   // The keys are live now, so the route can delete a kept block.
   expect((await remove(app, '/api/entries/kept')).status).toBe(200)
-  expect(await rows('entries')).toBe(0)
+  expect(
+    (await db.prepare('SELECT id FROM entries').all<{ id: string }>()).results,
+  ).toEqual([{ id: 'orphan' }])
   // And the index a rebuilt table took with it is back.
   expect(
     (
@@ -711,4 +745,154 @@ test('an older file gets the keys without losing the rows they allow', async () 
         .all<{ name: string }>()
     ).results.map((index) => index.name),
   ).toContain('entries_owner_plan')
+})
+
+test('a write that names a subject that is not here is refused', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+  const subject = (
+    (await (
+      await call(app, '/api/subjects', 'POST', {
+        name: 'Science',
+        color: '#3f6b52',
+      })
+    ).json()) as { subject: { id: string } }
+  ).subject
+  const other = (
+    (await (
+      await call(app, '/api/notebooks', 'POST', { name: 'Other book' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook
+  const owner = scopedOwner(other.id)
+
+  // One evening already planned, so a refused replace has something to keep.
+  const planned = await call(
+    app,
+    '/api/entries/plan',
+    'POST',
+    {
+      entries: [
+        {
+          subjectId: null,
+          title: 'Planned',
+          kind: 'study',
+          plan: 'intensive',
+          date: '2026-12-01',
+          startMin: 1080,
+          endMin: 1140,
+        },
+      ],
+    },
+    other.id,
+  )
+  expect(planned.status).toBe(200)
+
+  const writes = (subjectId: string) =>
+    [
+      [
+        '/api/entries',
+        {
+          subjectId,
+          title: 'Block',
+          kind: 'study',
+          plan: 'intensive',
+          date: '2026-12-01',
+          startMin: 960,
+          endMin: 1020,
+        },
+      ],
+      ['/api/tasks', { subjectId, title: 'Task', priority: 'normal' }],
+      ['/api/notes', { subjectId, title: 'Note', body: 'Body' }],
+      [
+        '/api/sources',
+        { subjectId, title: 'Material', origin: 'Pasted', body: 'Text' },
+      ],
+      [
+        '/api/entries/plan',
+        {
+          entries: [
+            {
+              subjectId,
+              title: 'Plan',
+              kind: 'study',
+              plan: 'intensive',
+              date: '2026-12-01',
+              startMin: 720,
+              endMin: 780,
+            },
+          ],
+        },
+      ],
+      [
+        '/api/entries/day',
+        {
+          date: '2026-12-01',
+          entries: [
+            {
+              subjectId,
+              title: 'Evening',
+              kind: 'study',
+              plan: 'intensive',
+              date: '2026-12-01',
+              startMin: 1200,
+              endMin: 1260,
+            },
+          ],
+        },
+      ],
+    ] as const
+
+  // The subject of another book, and an id that never existed at all.
+  for (const subjectId of [subject.id, crypto.randomUUID()])
+    for (const [path, body] of writes(subjectId)) {
+      const response = await call(app, path, 'POST', body, other.id)
+      expect(response.status).toBe(404)
+      expect(((await response.json()) as { error: string }).error).toBe(
+        'Subject not found.',
+      )
+    }
+
+  // Nothing was stored, and the evening a plan replace would have dropped is
+  // still planned.
+  const rows = async (table: string) =>
+    (
+      await db
+        .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE owner_sub = ?`)
+        .bind(owner)
+        .first<{ n: number }>()
+    )?.n
+  expect(await rows('tasks')).toBe(0)
+  expect(await rows('study_notes')).toBe(0)
+  expect(await rows('sources')).toBe(0)
+  expect(await rows('entries')).toBe(1)
+
+  // An update is held to the same rule.
+  const task = (
+    (await (
+      await call(
+        app,
+        '/api/tasks',
+        'POST',
+        { title: 'Real task', priority: 'normal' },
+        other.id,
+      )
+    ).json()) as { task: { id: string } }
+  ).task
+  const patched = await call(
+    app,
+    `/api/tasks/${task.id}`,
+    'PATCH',
+    { subjectId: subject.id, title: 'Real task', priority: 'normal' },
+    other.id,
+  )
+  expect(patched.status).toBe(404)
+  expect(
+    (
+      await db
+        .prepare('SELECT subject_id FROM tasks WHERE id = ?')
+        .bind(task.id)
+        .first<{ subject_id: string | null }>()
+    )?.subject_id,
+  ).toBeNull()
 })

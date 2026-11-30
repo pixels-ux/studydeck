@@ -128,9 +128,9 @@ workspace as it was as a new copy first. If the copy before a delete cannot be w
 Studydeck refuses the delete and says so rather than emptying the notebook.
 
 The in-app **Download a backup** button in Class setup writes the same content as
-JSON — every notebook, day check-ins and the library's questions and answers
-included — and **Delete everything** empties the current notebook without
-touching your other books or your class setup.
+JSON — every notebook, day check-ins, the minutes the session timer ran and the
+library's questions and answers included — and **Delete everything** empties the
+current notebook without touching your other books or your class setup.
 
 **Import a backup** reads a file Studydeck wrote and adds it to what you have. It
 never deletes anything: a subject, block, task, note, material, library message

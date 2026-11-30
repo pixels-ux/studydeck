@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { addDays } from '../src/client/dates'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
-import { scopedOwner } from '../src/server/db'
+import { NOTEBOOK_TABLES, OWNER_ONLY_TABLES, scopedOwner } from '../src/server/db'
 import { localToday } from '../src/shared/today'
 
 const call = (
@@ -52,6 +52,39 @@ const columnsHolding = async (
   }
   return holding.sort()
 }
+
+/**
+ * The delete above only empties the tables it is told about, so the list has to
+ * keep up with the schema. Any table that carries `owner_sub` is either scoped
+ * to one notebook or to the whole install, and every one says which.
+ */
+test('every table with an owner is one a notebook delete empties', async () => {
+  const db = openDatabase(':memory:')
+  await call(createApp(db, {}), '/api/data')
+
+  const tables = (
+    await db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all<{ name: string }>()
+  ).results
+  const owned: string[] = []
+  for (const { name } of tables) {
+    const info = await db
+      .prepare(`PRAGMA table_info("${name}")`)
+      .all<{ name: string }>()
+    if (info.results.some((column) => column.name === 'owner_sub')) owned.push(name)
+  }
+
+  // A new table that carries the owner and is in neither list fails here, and
+  // so does a list entry whose table has gone.
+  expect([...owned].sort()).toEqual(
+    [...NOTEBOOK_TABLES, ...OWNER_ONLY_TABLES].sort(),
+  )
+  // The scan really read the file: the timer's table is in it.
+  expect(owned).toContain('study_sessions')
+})
 
 test('deleting a subject leaves its id in no column of any table', async () => {
   const db = openDatabase(':memory:')

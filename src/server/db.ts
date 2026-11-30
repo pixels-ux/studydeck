@@ -233,6 +233,14 @@ export const NOTEBOOK_TABLES = [
 ]
 
 /**
+ * The tables that belong to this computer rather than one notebook: the books
+ * themselves, the class setup, and the AI key with its daily count. Every table
+ * carrying `owner_sub` is in one of these two lists; a test holds the schema to
+ * it, so a new per-notebook table cannot quietly escape the notebook delete.
+ */
+export const OWNER_ONLY_TABLES = ['ai_keys', 'ai_usage', 'notebooks', 'profiles']
+
+/**
  * An earlier copy of Studydeck has rows but no notebook, so the first run after
  * this version gathers them into one notebook instead of hiding them.
  */

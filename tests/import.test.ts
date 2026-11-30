@@ -41,6 +41,7 @@ type ExportPart = {
   syllabus: { chapter: string }[]
   sources: { title: string }[]
   library: { role: string; citations: { sourceTitle: string }[] }[]
+  sessions: { date: string; entryId: string; studiedMin: number }[]
 }
 
 type ExportFile = {
@@ -129,6 +130,14 @@ async function seed(db: SqlDatabase, owner: string) {
     )
     .bind(owner)
     .run()
+  // Twenty-five of the block's sixty minutes actually ran that evening.
+  await db
+    .prepare(
+      `INSERT INTO study_sessions (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at)
+       VALUES (?, ?, 'ent-1', 'sub-1', 45, 25, 120)`,
+    )
+    .bind(owner, DATE)
+    .run()
 }
 
 async function backupOf(db: SqlDatabase): Promise<ExportFile> {
@@ -162,7 +171,7 @@ test('a backup restores every notebook it holds', async () => {
   const owner = scopedOwner(sourceData.notebookId)
   await seed(source.db, owner)
   const file = await backupOf(source.db)
-  expect(file.version).toBe(3)
+  expect(file.version).toBe(4)
   expect(file.notebooks).toHaveLength(1)
 
   const target = harness()
@@ -181,6 +190,7 @@ test('a backup restores every notebook it holds', async () => {
   expect(result.added.library).toBe(2)
   expect(result.added.days).toBe(1)
   expect(result.added.syllabus).toBe(1)
+  expect(result.added.sessions).toBe(1)
   expect(result.added.profile).toBe(1)
 
   const importedId = file.notebooks[0]!.notebook.id
@@ -206,6 +216,13 @@ test('a backup restores every notebook it holds', async () => {
   expect(saved.notebooks[0]?.days[0]?.school[0]?.topic).toBe('Quadratic equations')
   expect(saved.notebooks[0]?.days[0]?.brief).toContain('Exercise 4.2')
   expect(saved.notebooks[0]?.syllabus[0]?.chapter).toBe('Quadratic equations')
+  // The timed minutes came back with their block, not as an orphan row.
+  expect(saved.notebooks[0]?.sessions[0]).toMatchObject({
+    date: DATE,
+    entryId: 'ent-1',
+    studiedMin: 25,
+  })
+  expect(data.sessions[0]?.studiedMin).toBe(25)
 })
 
 test('importing the same file twice adds nothing the second time', async () => {
@@ -225,12 +242,81 @@ test('importing the same file twice adds nothing the second time', async () => {
   expect(Object.values(result.added).every((count) => count === 0)).toBe(true)
   expect(result.skipped.entries).toBe(1)
   expect(result.skipped.days).toBe(1)
+  expect(result.skipped.sessions).toBe(1)
   expect(result.skipped.profile).toBe(1)
 
   const data = await target.data(file.notebooks[0]!.notebook.id)
   expect(data.subjects).toHaveLength(1)
   expect(data.entries).toHaveLength(1)
   expect(data.notebooks).toHaveLength(1)
+})
+
+test('a file written before timed minutes still loads', async () => {
+  const source = harness()
+  await seed(source.db, scopedOwner((await source.data()).notebookId))
+  const file = (await backupOf(source.db)) as unknown as {
+    version: number
+    notebooks: Record<string, unknown>[]
+  }
+  // Version 3's file is the same backup without the timer's rows.
+  for (const part of file.notebooks) delete part.sessions
+  file.version = 3
+
+  const target = harness()
+  const response = await target.call('/api/import', 'POST', file)
+  expect(response.status).toBe(200)
+  const result = (await response.json()) as { added: Record<string, number> }
+  expect(result.added.entries).toBe(1)
+  expect(result.added.sessions).toBe(0)
+})
+
+test('a timed minute without its block is not brought back', async () => {
+  const target = harness()
+  const session = (entryId: string, studiedMin: number) => ({
+    date: DATE,
+    entryId,
+    subjectId: null,
+    plannedMin: 60,
+    studiedMin,
+    updatedAt: 130,
+  })
+  const file = {
+    app: 'Studydeck',
+    version: 4,
+    notebooks: [
+      {
+        notebook: { id: 'book-9', name: 'Book 9', createdAt: 1 },
+        entries: [
+          {
+            id: 'ent-9',
+            subjectId: null,
+            title: 'Revision',
+            kind: 'study',
+            plan: 'intensive',
+            date: DATE,
+            startMin: 1080,
+            endMin: 1140,
+            room: '',
+          },
+        ],
+        sessions: [session('ent-9', 40), session('ent-gone', 10)],
+      },
+    ],
+  }
+
+  const response = await target.call('/api/import', 'POST', file)
+  expect(response.status).toBe(200)
+  const result = (await response.json()) as {
+    added: Record<string, number>
+    skipped: Record<string, number>
+  }
+  expect(result.added.sessions).toBe(1)
+  expect(result.skipped.sessions).toBe(1)
+
+  const data = await target.data('book-9')
+  expect(data.sessions.map((row) => [row.entryId, row.studiedMin])).toEqual([
+    ['ent-9', 40],
+  ])
 })
 
 test('a subject with the same name is reused instead of duplicated', async () => {

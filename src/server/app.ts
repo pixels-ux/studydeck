@@ -420,11 +420,14 @@ const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 const EXTRACT_PATH = '/api/library/extract'
 const MAX_EXTRACT_BYTES = 25 * 1024 * 1024
 const MAX_IMPORT_STATEMENTS = 5_000
-const BACKUP_VERSION = 3
+const BACKUP_VERSION = 4
 /** How many missed cards one practice session hands out. */
 const PRACTICE_LIMIT = 20
-/** Version 2 files are still read: they simply carry no review history. */
-const IMPORT_VERSIONS = [2, BACKUP_VERSION]
+/**
+ * Older files are still read: a version 2 file carries no review history, and
+ * a version 3 file carries no timed minutes.
+ */
+const IMPORT_VERSIONS = [2, 3, BACKUP_VERSION]
 const MAX_TIME = 9_000_000_000_000
 const MAX_LIBRARY_BODY = 8_000
 const MAX_CHAPTER = 200
@@ -488,6 +491,14 @@ type ImportReviewLog = {
   day: string
   reviewedAt: number
 }
+type ImportSession = {
+  date: string
+  entryId: string
+  subjectId: string | null
+  plannedMin: number
+  studiedMin: number
+  updatedAt: number
+}
 type Backup = {
   profile: ImportProfile | null
   subjects: ImportSubject[]
@@ -501,6 +512,7 @@ type Backup = {
   syllabus: ImportTick[]
   reviews: ImportReview[]
   reviewLog: ImportReviewLog[]
+  sessions: ImportSession[]
 }
 type ImportCounts = {
   subjects: number
@@ -514,6 +526,7 @@ type ImportCounts = {
   syllabus: number
   reviews: number
   reviewLog: number
+  sessions: number
   profile: number
 }
 
@@ -529,6 +542,7 @@ const emptyCounts = (): ImportCounts => ({
   syllabus: 0,
   reviews: 0,
   reviewLog: 0,
+  sessions: 0,
   profile: 0,
 })
 
@@ -884,6 +898,32 @@ function parseNotebookData(
     })
   }
 
+  // Version 3 files from before the timer simply have no timed minutes.
+  const sessionList = backupRecords(body.sessions, 20_000)
+  if (!sessionList) return { error: IMPORT_FAILED }
+  const sessions: ImportSession[] = []
+  for (const record of sessionList) {
+    const date = clean(record.date, 10)
+    const entryId = identifier(record.entryId)
+    const subjectId = optionalIdentifier(record.subjectId)
+    const plannedMin = whole(record.plannedMin, 0, 1_440)
+    const studiedMin = whole(record.studiedMin, 0, 600)
+    const updatedAt = stamp(record.updatedAt)
+    if (
+      !DATE_PATTERN.test(date) ||
+      !entryId ||
+      subjectId === undefined ||
+      plannedMin === null ||
+      studiedMin === null ||
+      updatedAt === null
+    )
+      return { error: 'That backup has timed study minutes Studydeck could not read.' }
+    // One row per block per evening, so a repeated row is the same minute.
+    if (sessions.some((row) => row.date === date && row.entryId === entryId))
+      continue
+    sessions.push({ date, entryId, subjectId, plannedMin, studiedMin, updatedAt })
+  }
+
   const profile = parseImportProfile(body.profile)
   if (profile === undefined)
     return { error: 'That backup has a class setup Studydeck could not read.' }
@@ -902,6 +942,7 @@ function parseNotebookData(
       syllabus,
       reviews,
       reviewLog,
+      sessions,
     },
   }
 }
@@ -1239,6 +1280,21 @@ export function createApp(
           day: string
           reviewed_at: number
         }>()
+      // The minutes the timer ran, without the 400-row limit the screen reads
+      // through: a copy is kept for a whole year of evenings.
+      const sessions = await db
+        .prepare(
+          'SELECT date, entry_id, subject_id, planned_min, studied_min, updated_at FROM study_sessions WHERE owner_sub = ? ORDER BY date ASC, entry_id ASC',
+        )
+        .bind(owner)
+        .all<{
+          date: string
+          entry_id: string
+          subject_id: string | null
+          planned_min: number
+          studied_min: number
+          updated_at: number
+        }>()
       parts.push({
         notebook: {
           id: notebook.id,
@@ -1270,6 +1326,14 @@ export function createApp(
           result: row.result,
           day: row.day,
           reviewedAt: row.reviewed_at,
+        })),
+        sessions: sessions.results.map((row) => ({
+          date: row.date,
+          entryId: row.entry_id,
+          subjectId: row.subject_id,
+          plannedMin: row.planned_min,
+          studiedMin: row.studied_min,
+          updatedAt: row.updated_at,
         })),
       })
     }
@@ -1424,6 +1488,7 @@ export function createApp(
       tickRows,
       reviewRows,
       logRows,
+      sessionRows,
     ] = await Promise.all([
       db
         .prepare('SELECT id, name FROM subjects WHERE owner_sub = ?')
@@ -1469,6 +1534,10 @@ export function createApp(
         .prepare('SELECT note_id, card_key, reviewed_at FROM review_log WHERE owner_sub = ?')
         .bind(existing)
         .all<{ note_id: string; card_key: string; reviewed_at: number }>(),
+      db
+        .prepare('SELECT date, entry_id FROM study_sessions WHERE owner_sub = ?')
+        .bind(existing)
+        .all<{ date: string; entry_id: string }>(),
     ])
 
     const existingSubjectIds = new Set(subjectRows.results.map((row) => row.id))
@@ -1492,6 +1561,9 @@ export function createApp(
       logRows.results.map(
         (row) => `${row.note_id}::${row.card_key}::${row.reviewed_at}`,
       ),
+    )
+    const sessionKeys = new Set(
+      sessionRows.results.map((row) => `${row.date}::${row.entry_id}`),
     )
 
     const added = emptyCounts()
@@ -1562,6 +1634,33 @@ export function createApp(
           ),
       )
       added.entries += 1
+    }
+
+    // The timer's rows only mean something beside their block, so a minute
+    // whose block is not here is not brought back.
+    for (const session of backup.sessions) {
+      const key = `${session.date}::${session.entryId}`
+      if (!entryIds.has(session.entryId) || sessionKeys.has(key)) {
+        skipped.sessions += 1
+        continue
+      }
+      sessionKeys.add(key)
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO study_sessions (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .bind(
+            owner,
+            session.date,
+            session.entryId,
+            resolveSubject(session.subjectId),
+            session.plannedMin,
+            session.studiedMin,
+            session.updatedAt,
+          ),
+      )
+      added.sessions += 1
     }
 
     for (const task of backup.tasks) {

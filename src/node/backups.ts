@@ -118,6 +118,7 @@ export function worthKeeping(body: string): boolean {
         'library',
         'reviews',
         'reviewLog',
+        'sessions',
       ].some((key) => Array.isArray(part[key]) && part[key]!.length > 0),
     )
   } catch {

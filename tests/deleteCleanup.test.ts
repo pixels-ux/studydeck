@@ -486,8 +486,35 @@ test('a deleted subject takes its library conversation with it', async () => {
   expect(await columnsHolding(db, messages.unfiled)).toEqual([])
 })
 
-test('restoring a copy leaves nothing of the workspace it replaced', async () => {
-  // The copy: a workspace filled the same way, written out as JSON.
+/**
+ * A copy of what `app` holds, written the way an older version of Studydeck
+ * wrote it: version 3 had no timed minutes, and version 2 no review progress.
+ */
+async function olderCopy(
+  app: ReturnType<typeof createApp>,
+  version: number,
+): Promise<string> {
+  const file = JSON.parse(await (await call(app, '/api/export')).text()) as {
+    version: number
+    notebooks: Record<string, unknown>[]
+  }
+  file.version = version
+  for (const part of file.notebooks) {
+    if (version < 4) delete part.sessions
+    if (version < 3) {
+      delete part.reviews
+      delete part.reviewLog
+    }
+  }
+  return JSON.stringify(file)
+}
+
+/**
+ * Restores a copy over a workspace filled with rows of its own, so every row
+ * the scan looks for is one the replaced book really had.
+ */
+async function restoreScan(version: number) {
+  // The copy: a workspace filled the same way, written out as that version.
   const source = openDatabase(':memory:')
   const sourceApp = createApp(source, {})
   const sourceBook = (
@@ -496,7 +523,7 @@ test('restoring a copy leaves nothing of the workspace it replaced', async () =>
     }
   ).notebookId
   const copied = await seedEveryTable(source, sourceApp, sourceBook)
-  const copy = await (await call(sourceApp, '/api/export')).text()
+  const copy = await olderCopy(sourceApp, version)
 
   // The workspace it lands on: every table filled with rows of its own.
   const db = openDatabase(':memory:')
@@ -530,21 +557,35 @@ test('restoring a copy leaves nothing of the workspace it replaced', async () =>
   // of them under the replaced book fails here.
   expect(await columnsHolding(db, live.owner)).toEqual([])
 
-  // What the copy holds is back, timed minutes included. A copy never carries
-  // the one-step undo, which is the last review rather than history.
+  // What the copy holds is back, in the tables that version wrote. A copy
+  // never carries the one-step undo, which is the last review, not history.
+  const carried = NOTEBOOK_TABLES.filter(
+    (name) =>
+      name !== 'review_undo' &&
+      (version >= 3 || !['card_reviews', 'review_log'].includes(name)) &&
+      (version >= 4 || name !== 'study_sessions'),
+  )
   const back = await columnsHolding(db, copied.owner)
-  for (const table of NOTEBOOK_TABLES.filter((name) => name !== 'review_undo'))
-    expect(back).toContain(`${table}.owner_sub`)
+  for (const table of carried) expect(back).toContain(`${table}.owner_sub`)
+  for (const table of NOTEBOOK_TABLES.filter(
+    (name) => !carried.includes(name),
+  ))
+    expect(back).not.toContain(`${table}.owner_sub`)
   const minutes = (
     await db
       .prepare('SELECT studied_min FROM study_sessions WHERE owner_sub = ?')
       .bind(copied.owner)
       .all<{ studied_min: number }>()
   ).results
-  expect(minutes).toEqual([{ studied_min: 15 }])
-  // And the notebook that came back with it is the copy's, not the replaced one.
+  expect(minutes).toEqual(version >= 4 ? [{ studied_min: 15 }] : [])
+  // And the notebook that came back is the copy's, not the replaced one.
   expect(await columnsHolding(db, sourceBook)).toEqual(['notebooks.id'])
-})
+}
+
+for (const version of [4, 3, 2] as const)
+  test(`restoring a version ${version} copy leaves nothing of the workspace it replaced`, async () => {
+    await restoreScan(version)
+  })
 
 test('deleting a block leaves its id and its minutes in no column of any table', async () => {
   const db = openDatabase(':memory:')

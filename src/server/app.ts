@@ -2331,11 +2331,20 @@ export function createApp(
   })
 
   app.delete('/api/entries/:id', async (c) => {
-    const removed = await db
-      .prepare('DELETE FROM entries WHERE id = ? AND owner_sub = ? RETURNING id')
-      .bind(c.req.param('id'), c.get('owner'))
-      .first()
-    return removed
+    const id = c.req.param('id')
+    const owner = c.get('owner')
+    // A study session exists only to point at the block it timed, so the two
+    // go together: a block that is gone never leaves minutes nothing can read,
+    // and a failure halfway leaves both rows as they were.
+    const [removed] = (await db.batch([
+      db
+        .prepare('DELETE FROM entries WHERE id = ? AND owner_sub = ?')
+        .bind(id, owner),
+      db
+        .prepare('DELETE FROM study_sessions WHERE entry_id = ? AND owner_sub = ?')
+        .bind(id, owner),
+    ])) as { meta: { changes: number } }[]
+    return removed!.meta.changes
       ? c.json({ ok: true })
       : c.json({ error: 'Block not found.' }, 404)
   })

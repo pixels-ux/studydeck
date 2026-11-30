@@ -178,3 +178,51 @@ test('the timer records minutes against the block it planned', async () => {
     ).status,
   ).toBe(400)
 })
+
+test('deleting a block takes the minutes timed against it', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const today = localToday()
+
+  const made = await call(app, '/api/subjects', 'POST', {
+    name: 'Science',
+    color: '#3f6b52',
+    teacher: '',
+    examDate: addDays(today, 30),
+  })
+  const subjectId = (await made.json()).subject.id as string
+
+  const block = async (title: string) => {
+    const created = await call(app, '/api/entries', 'POST', {
+      subjectId,
+      title,
+      kind: 'study',
+      plan: 'intensive',
+      date: today,
+      startMin: 1080,
+      endMin: 1140,
+    })
+    const id = (await created.json()).entry.id as string
+    await call(app, '/api/study-sessions', 'POST', { date: today, entryId: id, minutes: 25 })
+    return id
+  }
+
+  const gone = await block('Revision')
+  const kept = await block('Revision, second sitting')
+
+  const sessions = () =>
+    db
+      .prepare('SELECT entry_id FROM study_sessions ORDER BY entry_id')
+      .all<{ entry_id: string }>()
+      .then((rows) => rows.results.map((row) => row.entry_id))
+
+  expect(await sessions()).toHaveLength(2)
+
+  const deleted = await call(app, `/api/entries/${gone}`, 'DELETE')
+  expect(deleted.status).toBe(200)
+
+  // The row the timer wrote for that block is gone too, not left dangling.
+  expect(await sessions()).toEqual([kept])
+  // A block that is not here is still a 404, and the delete is not retried.
+  expect((await call(app, `/api/entries/${gone}`, 'DELETE')).status).toBe(404)
+})

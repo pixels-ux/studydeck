@@ -9,3 +9,6 @@ data/
 
 # Local screenshot scratch space, never published
 artifacts/
+
+# The dev server's own output
+dev-server.log

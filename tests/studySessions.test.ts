@@ -548,6 +548,180 @@ test('deleting a subject leaves its id in no column of any table', async () => {
   expect(await columnsHolding(db, subjectId)).toEqual([])
 })
 
+test('deleting a deck leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const owner = scopedOwner(data.notebookId)
+
+  const made = await call(app, '/api/notes', 'POST', {
+    title: 'Deck',
+    body: 'Q: What is light?\nA: A wave and a particle.',
+  })
+  const noteId = ((await made.json()) as { note: { id: string } }).note.id
+
+  // The deck's schedule, its answers and the one undo could take back.
+  await db
+    .prepare(
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
+    )
+    .bind(owner, noteId)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, noteId, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, noteId, Date.now())
+    .run()
+
+  const named = [
+    'card_reviews.note_id',
+    'review_log.note_id',
+    'review_undo.note_id',
+    'study_notes.id',
+  ]
+  const before = await columnsHolding(db, noteId)
+  for (const column of named) expect(before).toContain(column)
+
+  expect((await call(app, `/api/notes/${noteId}`, 'DELETE')).status).toBe(200)
+
+  // A table added later that names a deck and forgets the cleanup fails here.
+  expect(await columnsHolding(db, noteId)).toEqual([])
+})
+
+test('deleting a notebook leaves none of its rows in any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+  const today = localToday()
+  const created = await call(app, '/api/notebooks', 'POST', { name: 'Throwaway' })
+  const notebookId = ((await created.json()) as { notebook: { id: string } }).notebook.id
+  const owner = scopedOwner(notebookId)
+
+  const inBook = (path: string, method = 'GET', body?: unknown) =>
+    app.request(`http://localhost${path}`, {
+      method,
+      headers: {
+        Origin: 'http://localhost',
+        'Content-Type': 'application/json',
+        'x-notebook': notebookId,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+
+  // One row in every table that carries the notebook's owner.
+  const subject = (
+    (await (await inBook('/api/subjects', 'POST', { name: 'Science', color: '#3f6b52' })).json()) as {
+      subject: { id: string }
+    }
+  ).subject
+  const entry = (
+    (await (
+      await inBook('/api/entries', 'POST', {
+        subjectId: subject.id,
+        title: 'Revision',
+        kind: 'study',
+        plan: 'intensive',
+        date: today,
+        startMin: 1080,
+        endMin: 1140,
+      })
+    ).json()) as { entry: { id: string } }
+  ).entry
+  await inBook('/api/study-sessions', 'POST', {
+    date: today,
+    entryId: entry.id,
+    minutes: 15,
+  })
+  await inBook('/api/tasks', 'POST', { title: 'Problem set', priority: 'normal' })
+  const note = (
+    (await (
+      await inBook('/api/notes', 'POST', { title: 'Deck', body: 'Q: a?\nA: b.' })
+    ).json()) as { note: { id: string } }
+  ).note
+  await inBook('/api/sources', 'POST', {
+    title: 'Chapter',
+    origin: 'Pasted',
+    body: 'Some material.',
+  })
+  await inBook('/api/syllabus', 'POST', {
+    subjectId: subject.id,
+    chapter: 'Light',
+    done: true,
+  })
+  await db
+    .prepare(
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
+    )
+    .bind(owner, note.id)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, note.id, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, note.id, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO day_logs (owner_sub, date, school, coaching, homework, free_from, free_until, brief, updated_at) VALUES (?, '2026-11-30', '[]', 'null', '[]', 960, 1200, '', ?)",
+    )
+    .bind(owner, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO library_messages (id, owner_sub, subject_id, role, body, citations, created_at) VALUES (?, ?, NULL, 'student', 'Question', '[]', ?)",
+    )
+    .bind(crypto.randomUUID(), owner, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES (?, ?, 'Action', 'Prompt', ?, ?)",
+    )
+    .bind(crypto.randomUUID(), owner, Date.now(), Date.now())
+    .run()
+
+  // Every table whose rows move with the notebook, so the check below cannot
+  // pass because a table was never filled.
+  const named = [
+    'ai_actions.owner_sub',
+    'card_reviews.owner_sub',
+    'day_logs.owner_sub',
+    'entries.owner_sub',
+    'library_messages.owner_sub',
+    'review_log.owner_sub',
+    'review_undo.owner_sub',
+    'sources.owner_sub',
+    'study_notes.owner_sub',
+    'study_sessions.owner_sub',
+    'subjects.owner_sub',
+    'syllabus_progress.owner_sub',
+    'tasks.owner_sub',
+  ]
+  const before = await columnsHolding(db, owner)
+  for (const column of named) expect(before).toContain(column)
+  expect(await columnsHolding(db, notebookId)).toContain('notebooks.id')
+
+  expect((await call(app, `/api/notebooks/${notebookId}`, 'DELETE')).status).toBe(200)
+
+  // The book's id and every row scoped to it are gone from every table.
+  expect(await columnsHolding(db, notebookId)).toEqual([])
+  expect(await columnsHolding(db, owner)).toEqual([])
+})
+
 test('the file carries the key that takes a block’s minutes with it', async () => {
   const db = openDatabase(':memory:')
   const app = createApp(db, {})

@@ -80,7 +80,10 @@ async function seedEveryTable(
   db: ReturnType<typeof openDatabase>,
   app: ReturnType<typeof createApp>,
   notebookId: string,
+  /** A second book of the same workspace needs ids of its own, and no install. */
+  options: { suffix?: string; install?: boolean } = {},
 ) {
+  const suffix = options.suffix ?? ''
   const owner = scopedOwner(notebookId)
   const today = localToday()
   const inBook = (path: string, method = 'GET', body?: unknown) =>
@@ -162,7 +165,11 @@ async function seedEveryTable(
     .bind(owner, Date.now())
     .run()
   // Two conversations: one filed under the subject, one not filed anywhere.
-  const messages = { filed: 'msg-filed', unfiled: 'msg-unfiled' }
+  const messages = {
+    filed: `msg-filed${suffix}`,
+    unfiled: `msg-unfiled${suffix}`,
+  }
+  const action = `action-seeded${suffix}`
   const filed: [string, string | null][] = [
     [messages.filed, subject.id],
     [messages.unfiled, null],
@@ -176,12 +183,14 @@ async function seedEveryTable(
       .run()
   await db
     .prepare(
-      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES ('action-seeded', ?, 'Action', 'Explain this chapter in full.', ?, ?)",
+      'INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .bind(owner, Date.now(), Date.now())
+    .bind(action, owner, 'Action', 'Explain this chapter in full.', Date.now(), Date.now())
     .run()
   // What belongs to the install rather than the book, which no notebook delete
   // may take: the class setup and the saved AI key.
+  if (options.install === false)
+    return { owner, subject, entry, task, note, source, messages, action }
   await db
     .prepare(
       "INSERT INTO profiles (owner_sub, class_level, school_days, school_start, school_end, period_length, study_hours, setup_at) VALUES (?, 10, '0,1,2,3,4', 480, 900, 45, 3, 111)",
@@ -203,7 +212,7 @@ async function seedEveryTable(
     note,
     source,
     messages,
-    action: 'action-seeded',
+    action,
   }
 }
 
@@ -496,15 +505,23 @@ async function olderCopy(
 ): Promise<string> {
   const file = JSON.parse(await (await call(app, '/api/export')).text()) as {
     version: number
-    notebooks: Record<string, unknown>[]
+    notebooks?: Record<string, unknown>[]
   }
   file.version = version
-  for (const part of file.notebooks) {
+  for (const part of file.notebooks ?? []) {
     if (version < 4) delete part.sessions
     if (version < 3) {
       delete part.reviews
       delete part.reviewLog
     }
+  }
+  if (version === 1) {
+    // A version 1 file is one notebook with no notebook of its own: its rows
+    // sit at the top and it lands on the book that is open.
+    const [only] = file.notebooks ?? []
+    delete only.notebook
+    delete file.notebooks
+    Object.assign(file, only)
   }
   return JSON.stringify(file)
 }
@@ -586,6 +603,99 @@ for (const version of [4, 3, 2] as const)
   test(`restoring a version ${version} copy leaves nothing of the workspace it replaced`, async () => {
     await restoreScan(version)
   })
+
+test('restoring a version 1 copy leaves nothing of the open book or the one beside it', async () => {
+  // The copy: one notebook's rows, written the way version 1 wrote them.
+  const source = openDatabase(':memory:')
+  const sourceApp = createApp(source, {})
+  const sourceBook = (
+    (await (await call(sourceApp, '/api/data')).json()) as {
+      notebookId: string
+    }
+  ).notebookId
+  const copied = await seedEveryTable(source, sourceApp, sourceBook)
+  const copy = await olderCopy(sourceApp, 1)
+
+  // A workspace with two books: the one that is open, and one beside it.
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {}, {
+    backups: {
+      list: () => [],
+      read: (name: string) => (name === 'copy.json' ? copy : null),
+    },
+  })
+  const open = (
+    (await (await call(app, '/api/data')).json()) as { notebookId: string }
+  ).notebookId
+  const live = await seedEveryTable(db, app, open)
+  const beside = (
+    (await (
+      await call(app, '/api/notebooks', 'POST', { name: 'Beside' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  const other = await seedEveryTable(db, app, beside, {
+    suffix: '-two',
+    install: false,
+  })
+
+  // A version 1 file has no notebook of its own, so it lands on the open book.
+  const restored = await call(
+    app,
+    '/api/backups/copy.json/restore',
+    'POST',
+    undefined,
+    open,
+  )
+  expect(restored.status).toBe(200)
+
+  // The open book keeps its name and loses every row it had, the book beside
+  // it is gone whole, and the copy's own notebook is not resurrected next to
+  // them: a row of the replaced workspace is in no column of any table.
+  for (const id of [
+    live.subject.id,
+    live.entry.id,
+    live.task.id,
+    live.note.id,
+    live.source.id,
+    beside,
+    sourceBook,
+  ])
+    expect(await columnsHolding(db, id)).toEqual([])
+  for (const id of [
+    other.subject.id,
+    other.entry.id,
+    other.task.id,
+    other.note.id,
+    other.source.id,
+    other.action,
+    other.messages.filed,
+    other.messages.unfiled,
+  ])
+    expect(await columnsHolding(db, id)).toEqual([])
+  // The book beside it owns nothing at all any more, and only the open book's
+  // notebook row is left.
+  expect(await columnsHolding(db, other.owner)).toEqual([])
+  expect(await columnsHolding(db, open)).toEqual(['notebooks.id'])
+
+  // What the copy holds lands under the open book, in the tables this version
+  // wrote: no timed minutes, no review progress and no one-step undo.
+  const carried = NOTEBOOK_TABLES.filter(
+    (name) =>
+      !['card_reviews', 'review_log', 'review_undo', 'study_sessions'].includes(
+        name,
+      ),
+  )
+  const landed = await columnsHolding(db, scopedOwner(open))
+  for (const table of carried) expect(landed).toContain(`${table}.owner_sub`)
+  for (const table of NOTEBOOK_TABLES.filter(
+    (name) => !carried.includes(name),
+  ))
+    expect(landed).not.toContain(`${table}.owner_sub`)
+  // The exchange the copy carried is here, not the one it replaced.
+  expect(await columnsHolding(db, copied.messages.unfiled)).toEqual([
+    'library_messages.id',
+  ])
+})
 
 test('deleting a block leaves its id and its minutes in no column of any table', async () => {
   const db = openDatabase(':memory:')

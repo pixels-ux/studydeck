@@ -325,3 +325,91 @@ test('replacing one evening takes only that evening\'s minutes', async () => {
   // Only tonight was rebuilt; tomorrow's block still holds its own minutes.
   expect(await timedBlocks(db)).toEqual([tomorrow])
 })
+
+test('no block-removing path leaves minutes timed against a block that is gone', async () => {
+  const { db, app, today, subjectId, block } = await workspace()
+
+  /**
+   * The rule this test exists for: a study_sessions row lives only while the
+   * block it timed is here. Every path that removes blocks runs below and the
+   * whole table is read after each one, so a path added later that forgets the
+   * cleanup has to make this fail rather than quietly leave an orphan.
+   */
+  const orphans = async () =>
+    (
+      await db
+        .prepare(
+          `SELECT s.entry_id FROM study_sessions s
+            WHERE NOT EXISTS (
+              SELECT 1 FROM entries e
+               WHERE e.id = s.entry_id AND e.owner_sub = s.owner_sub
+            )`,
+        )
+        .all<{ entry_id: string }>()
+    ).results.map((row) => row.entry_id)
+
+  const input = (patch: Record<string, unknown> = {}) => ({
+    subjectId,
+    title: 'Revision',
+    kind: 'study',
+    plan: 'intensive',
+    date: today,
+    startMin: 1080,
+    endMin: 1140,
+    room: '',
+    ...patch,
+  })
+
+  // Deleting one block: its timed row goes, the other block keeps its own.
+  const deleted = await block({ title: 'Deleted block' })
+  const kept = await block({ title: 'Kept block' })
+  expect((await call(app, `/api/entries/${deleted}`, 'DELETE')).status).toBe(200)
+  expect(await orphans()).toEqual([])
+  expect(await timedBlocks(db)).toEqual([kept])
+
+  // Replacing the whole plan: its blocks go, but the weekly block the plan
+  // does not touch still has its minutes.
+  const weekly = await block({ plan: 'regular', day: 0, date: '' })
+  await block({ date: today, startMin: 1140, endMin: 1200 })
+  const replacedPlan = await call(app, '/api/entries/plan', 'POST', {
+    entries: [input({ startMin: 1200, endMin: 1260 })],
+  })
+  expect(replacedPlan.status).toBe(200)
+  expect(await orphans()).toEqual([])
+  expect(await timedBlocks(db)).toEqual([weekly])
+
+  // Replacing one evening: only tonight's timed blocks go.
+  const tomorrow = await block({ date: addDays(today, 1) })
+  await block({ date: today, startMin: 1320, endMin: 1380 })
+  const replacedDay = await call(app, '/api/entries/day', 'POST', {
+    date: today,
+    entries: [input({ startMin: 1260, endMin: 1320 })],
+  })
+  expect(replacedDay.status).toBe(200)
+  expect(await orphans()).toEqual([])
+  expect((await timedBlocks(db)).sort()).toEqual([tomorrow, weekly].sort())
+
+  // Saving a fresh class setup replaces every block, so every timed row goes.
+  const saved = await call(app, '/api/setup', 'POST', {
+    classLevel: 10,
+    schoolDays: [0, 1, 2, 3, 4],
+    schoolStart: 480,
+    schoolEnd: 870,
+    periodLength: 45,
+    studyHours: 3,
+    subjects: [
+      {
+        key: 's0',
+        name: 'Science',
+        color: '#3f6b52',
+        teacher: '',
+        examDate: addDays(today, 30),
+      },
+    ],
+    regular: [],
+    revision: [input({ subjectId: 's0' })],
+  })
+  expect(saved.status).toBe(200)
+  expect(await orphans()).toEqual([])
+  expect(await timedBlocks(db)).toEqual([])
+})

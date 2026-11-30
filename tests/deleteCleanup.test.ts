@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { addDays } from '../src/client/dates'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
@@ -26,6 +27,13 @@ const call = (
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
+
+/** Every scan deletes through here, so the meta-test can see which routes. */
+const remove = (
+  app: ReturnType<typeof createApp>,
+  path: string,
+  notebook?: string,
+) => call(app, path, 'DELETE', undefined, notebook)
 
 /** Every column of every table in the file, so a new table is covered too. */
 const allColumns = async (db: ReturnType<typeof openDatabase>) => {
@@ -101,17 +109,28 @@ async function seedEveryTable(
     entryId: entry.id,
     minutes: 15,
   })
-  await inBook('/api/tasks', 'POST', { title: 'Problem set', priority: 'normal' })
+  const task = (
+    (await (
+      await inBook('/api/tasks', 'POST', {
+        title: 'Problem set',
+        priority: 'normal',
+      })
+    ).json()) as { task: { id: string } }
+  ).task
   const note = (
     (await (
       await inBook('/api/notes', 'POST', { title: 'Deck', body: 'Q: a?\nA: b.' })
     ).json()) as { note: { id: string } }
   ).note
-  await inBook('/api/sources', 'POST', {
-    title: 'Chapter',
-    origin: 'Pasted',
-    body: 'Some material.',
-  })
+  const source = (
+    (await (
+      await inBook('/api/sources', 'POST', {
+        title: 'Chapter',
+        origin: 'Pasted',
+        body: 'Some material.',
+      })
+    ).json()) as { source: { id: string } }
+  ).source
   await inBook('/api/syllabus', 'POST', {
     subjectId: subject.id,
     chapter: 'Light',
@@ -176,7 +195,16 @@ async function seedEveryTable(
     .bind(BASE_OWNER)
     .run()
 
-  return { owner, subject, entry, note, messages }
+  return {
+    owner,
+    subject,
+    entry,
+    task,
+    note,
+    source,
+    messages,
+    action: 'action-seeded',
+  }
 }
 
 /**
@@ -279,7 +307,7 @@ test('deleting a subject leaves its id in no column of any table', async () => {
   const before = await columnsHolding(db, subjectId)
   for (const column of named) expect(before).toContain(column)
 
-  expect((await call(app, `/api/subjects/${subjectId}`, 'DELETE')).status).toBe(200)
+  expect((await remove(app, `/api/subjects/${subjectId}`)).status).toBe(200)
 
   // A table added later that names a subject and forgets the cleanup fails
   // here, rather than leaving an id nothing can resolve.
@@ -329,7 +357,7 @@ test('deleting a deck leaves its id in no column of any table', async () => {
   const before = await columnsHolding(db, noteId)
   for (const column of named) expect(before).toContain(column)
 
-  expect((await call(app, `/api/notes/${noteId}`, 'DELETE')).status).toBe(200)
+  expect((await remove(app, `/api/notes/${noteId}`)).status).toBe(200)
 
   // A table added later that names a deck and forgets the cleanup fails here.
   expect(await columnsHolding(db, noteId)).toEqual([])
@@ -364,7 +392,7 @@ test('deleting a notebook leaves none of its rows in any table', async () => {
   for (const column of named) expect(before).toContain(column)
   expect(await columnsHolding(db, notebookId)).toContain('notebooks.id')
 
-  expect((await call(app, `/api/notebooks/${notebookId}`, 'DELETE')).status).toBe(200)
+  expect((await remove(app, `/api/notebooks/${notebookId}`)).status).toBe(200)
 
   // The book's id and every row scoped to it are gone from every table.
   expect(await columnsHolding(db, notebookId)).toEqual([])
@@ -385,7 +413,7 @@ test('emptying a notebook leaves none of its rows in any table', async () => {
   for (const table of NOTEBOOK_TABLES)
     expect(before).toContain(`${table}.owner_sub`)
 
-  expect((await call(app, '/api/workspace', 'DELETE')).status).toBe(200)
+  expect((await remove(app, '/api/workspace')).status).toBe(200)
 
   expect(await columnsHolding(db, owner)).toEqual([])
   // The book, the class setup and the AI key stay: this empties a notebook, it
@@ -415,10 +443,9 @@ test('clearing a library conversation leaves no message behind anywhere', async 
 
   // One subject's exchange goes. A table added later that names a message
   // fails here instead of keeping a row nothing can show.
-  const cleared = await call(
+  const cleared = await remove(
     app,
     `/api/library/messages?subjectId=${subject.id}`,
-    'DELETE',
   )
   expect(cleared.status).toBe(200)
   expect(await columnsHolding(db, messages.filed)).toEqual([])
@@ -428,7 +455,7 @@ test('clearing a library conversation leaves no message behind anywhere', async 
   ])
 
   // Clearing what is not filed anywhere takes the rest, and nothing else.
-  expect((await call(app, '/api/library/messages', 'DELETE')).status).toBe(200)
+  expect((await remove(app, '/api/library/messages')).status).toBe(200)
   expect(await columnsHolding(db, messages.unfiled)).toEqual([])
   const left = await columnsHolding(db, owner)
   for (const table of NOTEBOOK_TABLES.filter(
@@ -436,4 +463,128 @@ test('clearing a library conversation leaves no message behind anywhere', async 
   ))
     expect(left).toContain(`${table}.owner_sub`)
   expect(left).not.toContain('library_messages.owner_sub')
+})
+
+test('deleting a block leaves its id and its minutes in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner, entry } = await seedEveryTable(db, app, data.notebookId)
+  // The block is named by the timetable and by the minutes timed against it.
+  expect(await columnsHolding(db, entry.id)).toEqual([
+    'entries.id',
+    'study_sessions.entry_id',
+  ])
+
+  expect((await remove(app, `/api/entries/${entry.id}`)).status).toBe(200)
+
+  expect(await columnsHolding(db, entry.id)).toEqual([])
+  // The key took the minutes with the block; the rest of the book is untouched.
+  const left = await columnsHolding(db, owner)
+  expect(left).toContain('tasks.owner_sub')
+  expect(left).toContain('study_notes.owner_sub')
+  expect(left).not.toContain('study_sessions.owner_sub')
+})
+
+test('deleting a task leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner, task } = await seedEveryTable(db, app, data.notebookId)
+  expect(await columnsHolding(db, task.id)).toEqual(['tasks.id'])
+
+  expect((await remove(app, `/api/tasks/${task.id}`)).status).toBe(200)
+
+  expect(await columnsHolding(db, task.id)).toEqual([])
+  const left = await columnsHolding(db, owner)
+  expect(left).toContain('study_notes.owner_sub')
+  expect(left).not.toContain('tasks.owner_sub')
+})
+
+test('deleting a piece of material leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner, source } = await seedEveryTable(db, app, data.notebookId)
+  expect(await columnsHolding(db, source.id)).toEqual(['sources.id'])
+
+  expect((await remove(app, `/api/sources/${source.id}`)).status).toBe(200)
+
+  expect(await columnsHolding(db, source.id)).toEqual([])
+  // The library message that cited it keeps its stored title, not a live id.
+  const left = await columnsHolding(db, owner)
+  expect(left).toContain('library_messages.owner_sub')
+  expect(left).not.toContain('sources.owner_sub')
+})
+
+test('deleting a saved action leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner, action } = await seedEveryTable(db, app, data.notebookId)
+  expect(await columnsHolding(db, action)).toEqual(['ai_actions.id'])
+
+  expect((await remove(app, `/api/actions/${action}`)).status).toBe(200)
+
+  expect(await columnsHolding(db, action)).toEqual([])
+  const left = await columnsHolding(db, owner)
+  expect(left).toContain('study_notes.owner_sub')
+  expect(left).not.toContain('ai_actions.owner_sub')
+})
+
+test('forgetting the AI key leaves the key in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+  const key = 'sk-test-1234567890abcdef'
+  const saved = await call(app, '/api/ai/settings', 'PUT', {
+    provider: 'freebuff',
+    apiKey: key,
+  })
+  expect(saved.status).toBe(200)
+  // The key is stored once, and nothing else may keep a copy of it.
+  expect(await columnsHolding(db, key)).toEqual(['ai_keys.api_key'])
+
+  expect((await remove(app, '/api/ai/settings')).status).toBe(200)
+
+  expect(await columnsHolding(db, key)).toEqual([])
+  const settings = (await (await call(app, '/api/ai/settings')).json()) as {
+    saved: unknown
+  }
+  expect(settings.saved).toBeNull()
+})
+
+/**
+ * The scans above only cover the routes someone remembered to write one for, so
+ * the list comes from the app itself: a delete route added later is missing
+ * here until a scan deletes through it.
+ */
+test('every delete route has a schema-wide scan beside it', () => {
+  const app = createApp(openDatabase(':memory:'), {})
+  const routes = app.routes
+    .filter((route) => route.method === 'DELETE')
+    .map((route) => route.path)
+  // Ten deletes today; a route that goes should take its scan with it.
+  expect(routes.length).toBeGreaterThanOrEqual(10)
+
+  // Whitespace goes, so a call wrapped over three lines reads the same here.
+  const scans = readFileSync(
+    new URL('./deleteCleanup.test.ts', import.meta.url),
+    'utf8',
+  ).replace(/\s+/g, '')
+  const missing = routes.filter((path) => {
+    // A scan fills the id in, so the route's `:id` is a `${` in the source.
+    const marker = path.replace(/:[a-zA-Z]+/g, '${')
+    const calls = ['`', "'"].map((quote) => `remove(app,${quote}${marker}`)
+    return !calls.some((needle) => scans.includes(needle))
+  })
+  expect(missing).toEqual([])
 })

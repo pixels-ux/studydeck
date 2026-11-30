@@ -47,6 +47,20 @@ const RESTORE = /^\/api\/backups\/([^/]+)\/restore$/
 const matches = (list: typeof EMPTIES, method: string, path: string) =>
   list.some((entry) => entry.method === method && entry.pattern.test(path))
 
+/**
+ * The name a restore URL spelled, or undefined when the escape sequence in it is
+ * not one a URL could produce: such a name is no copy, and the route answers 404
+ * for it rather than the copy before it failing.
+ */
+function decodedName(name: string | undefined): string | undefined {
+  if (name === undefined) return undefined
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return undefined
+  }
+}
+
 const HOUR = 60 * 60 * 1000
 const HALF_HOUR = 30 * 60 * 1000
 
@@ -137,7 +151,7 @@ function writeCopy(
   protect?: string,
 ): string {
   const folder = backupFolder(databasePath)
-  mkdirSync(folder, { recursive: true })
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
   // A fixed-width sequence keeps two copies from the same millisecond in the
   // order they were written, so the oldest is always the one dropped.
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
@@ -149,7 +163,7 @@ function writeCopy(
     )
 
   // A copy is only a copy once it is whole: write beside it, then rename.
-  writeFileSync(`${file}.part`, body)
+  writeFileSync(`${file}.part`, body, { mode: 0o600 })
   renameSync(`${file}.part`, file)
 
   const files = backupFiles(databasePath).filter((name) => name !== protect)
@@ -302,9 +316,9 @@ export function automaticBackups(
       if (!isWrite(method)) return
       const empties = matches(EMPTIES, method, path)
       if (!empties && !matches(REPLACES, method, path)) return
-      const protect = RESTORE.exec(path)?.[1]
+      const protect = decodedName(RESTORE.exec(path)?.[1])
       // This request may wipe what is there, so wait for the copy to land.
-      const result = await queued(protect ? decodeURIComponent(protect) : undefined)
+      const result = await queued(protect)
       if (!empties || result !== 'failed') return
       // Refuse the wipe rather than delete what could not be copied.
       throw new BackupFailed()

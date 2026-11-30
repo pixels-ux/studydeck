@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkspaceData } from '../src/shared/types'
@@ -291,4 +291,33 @@ test('a copy puts the whole workspace back as it was', async () => {
 
   // A name that is not in the folder is refused, not guessed at.
   expect((await call('/api/backups/nope/restore', 'POST')).status).toBe(404)
+})
+
+test('a malformed restore name does not stop the copy made before it', async () => {
+  const { path, call, read } = workspace()
+  await call('/api/notes', 'POST', {
+    subjectId: null,
+    title: 'Light',
+    body: 'Light is both a wave and a particle.',
+  })
+  const backups = automaticBackups(path, read)
+  // `%zz` is not an escape a URL can produce: the route answers 404 for it, and
+  // the copy that runs before a restore must not fail on it first.
+  await expect(
+    backups.before('POST', '/api/backups/%zz/restore'),
+  ).resolves.toBeUndefined()
+  expect(backupFiles(path)).toHaveLength(1)
+})
+
+test('a copy is written for this account only', async () => {
+  const { path, call, read } = workspace()
+  await call('/api/notes', 'POST', {
+    subjectId: null,
+    title: 'Light',
+    body: 'Light is both a wave and a particle.',
+  })
+  const file = await writeBackup(path, read)
+  // The copy holds every note, so only its owner may read it or its folder.
+  expect(statSync(file!).mode & 0o777).toBe(0o600)
+  expect(statSync(backupFolder(path)).mode & 0o777).toBe(0o700)
 })

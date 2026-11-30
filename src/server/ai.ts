@@ -22,13 +22,17 @@ export function buildSourceBlock(sources: NoteSource[]): string {
   return parts.join('\n\n')
 }
 
-type Message = { role: 'system' | 'user' | 'assistant'; content: string }
+export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
+
+/** How long one answer may take before the study desk gives up on it. */
+export const AI_TIMEOUT_MS = 60_000
 
 /** Every supported provider speaks the OpenAI chat-completions request shape. */
-async function complete(
+export async function completeChat(
   provider: Provider,
-  messages: Message[],
+  messages: ChatMessage[],
   maxTokens: number,
+  timeoutMs: number = AI_TIMEOUT_MS,
 ): Promise<string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -48,8 +52,19 @@ async function complete(
         max_tokens: maxTokens,
         stream: false,
       }),
+      // Without this a provider that accepts the connection and then stalls
+      // holds the request until the server's own timeout, and the action is
+      // already counted against today's limit.
+      signal: AbortSignal.timeout(timeoutMs),
     })
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError')
+    )
+      throw new AiError(
+        `${provider.label} took too long to answer. Try again, or ask about fewer notes at a time.`,
+      )
     throw new AiError(
       provider.id === 'ollama'
         ? `Could not reach Ollama at ${provider.baseUrl}. Start it with "ollama serve" and check OLLAMA_BASE_URL.`
@@ -107,7 +122,7 @@ export function summariseNotes(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -128,7 +143,7 @@ export function askNotes(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -164,7 +179,7 @@ export function answerFromMaterial(
   sources: PromptSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -190,7 +205,7 @@ export function runCustomAction(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -213,7 +228,7 @@ export function practiceQuestions(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -255,7 +270,7 @@ export function revisionCards(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -280,7 +295,7 @@ export function revisionSlides(
   sources: NoteSource[],
   context = '',
 ): Promise<string> {
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },
@@ -348,7 +363,7 @@ export function dayBrief(
       : `, nearest exam in ${day.backlog.nearestExamInDays} day(s)`
   }`
 
-  return complete(
+  return completeChat(
     provider,
     [
       { role: 'system', content: systemPrompt(context) },

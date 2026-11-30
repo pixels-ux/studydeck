@@ -424,6 +424,90 @@ async function keyTables(db: SqlDatabase): Promise<void> {
   }
 }
 
+/** The column names a CREATE TABLE declares, in the order the schema has them. */
+function ddlColumns(ddl: string): string[] {
+  const body = ddl.slice(ddl.indexOf('(') + 1, ddl.lastIndexOf(')'))
+  const parts: string[] = []
+  let depth = 0
+  let current = ''
+  for (const character of body) {
+    if (character === '(') depth += 1
+    if (character === ')') depth -= 1
+    if (character === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+    } else current += character
+  }
+  parts.push(current)
+  return parts
+    .map((part) => part.trim().split(/\s+/)[0] ?? '')
+    .filter(
+      (name) =>
+        name &&
+        !['PRIMARY', 'UNIQUE', 'CHECK', 'FOREIGN', 'CONSTRAINT'].includes(name),
+    )
+}
+
+/** Every table in the schema and the columns it is supposed to have. */
+const SCHEMA_TABLES = schema.flatMap((sql) => {
+  const match = /^CREATE TABLE IF NOT EXISTS (\w+) \(/.exec(sql)
+  return match ? [{ table: match[1]!, columns: ddlColumns(sql) }] : []
+})
+
+/**
+ * A file written before a column was added keeps the table it had: CREATE TABLE
+ * IF NOT EXISTS never alters one, so every query that names the new column would
+ * fail. Each table the schema has moved on from is rebuilt from the schema's own
+ * definition, copying the columns both hold, so the new column takes its
+ * default and no row is lost. A new column therefore has to be nullable or carry
+ * a default, and no key can be one.
+ */
+async function addColumns(db: SqlDatabase): Promise<void> {
+  const pending: { table: string; shared: string[] }[] = []
+  for (const { table, columns } of SCHEMA_TABLES) {
+    const held = (
+      await db.prepare(`PRAGMA table_info('${table}')`).all<{ name: string }>()
+    ).results.map((column) => column.name)
+    if (columns.every((name) => held.includes(name))) continue
+    pending.push({
+      table,
+      shared: columns.filter((name) => held.includes(name)),
+    })
+  }
+  if (pending.length === 0) return
+
+  // Dropping a table with enforcement on would take the rows that point at it
+  // with it, so the rebuild runs with the keys off and turns them back on.
+  await db.prepare('PRAGMA foreign_keys = OFF').run()
+  try {
+    for (const { table, shared } of pending) {
+      const staged = `${table}_columns`
+      const list = shared.join(', ')
+      await db.batch([
+        db.prepare(`DROP TABLE IF EXISTS ${staged}`),
+        db.prepare(tableDdl(table, staged)),
+        ...(shared.length
+          ? [
+              db.prepare(
+                `INSERT INTO ${staged} (${list}) SELECT ${list} FROM ${table}`,
+              ),
+            ]
+          : []),
+        db.prepare(`DROP TABLE ${table}`),
+        db.prepare(`ALTER TABLE ${staged} RENAME TO ${table}`),
+      ])
+    }
+    // A dropped table takes its indexes with it; the schema puts them back.
+    await db.batch(
+      schema
+        .filter((sql) => sql.startsWith('CREATE INDEX'))
+        .map((sql) => db.prepare(sql)),
+    )
+  } finally {
+    await db.prepare('PRAGMA foreign_keys = ON').run()
+  }
+}
+
 const ready = new WeakMap<SqlDatabase, Promise<void>>()
 export function ensureSchema(db: SqlDatabase): Promise<void> {
   let pending = ready.get(db)
@@ -431,6 +515,7 @@ export function ensureSchema(db: SqlDatabase): Promise<void> {
     pending = db
       .batch(schema.map((sql) => db.prepare(sql)))
       .then(() => keyTables(db))
+      .then(() => addColumns(db))
       .then(() => migrate(db))
       .catch((error) => {
         ready.delete(db)

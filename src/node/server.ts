@@ -1,7 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { extname, join, resolve } from 'node:path'
-import { Readable } from 'node:stream'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createApp } from '../server/app.ts'
 import { resolveProvider } from '../server/providers.ts'
@@ -14,75 +12,53 @@ import {
 } from './backups.ts'
 import { readAiEnv } from './env.ts'
 import { sendResponse, toRequest } from './http.ts'
+import { takeLock } from './lock.ts'
 import { openDatabase } from './sqlite.ts'
+import { serveAsset } from './static.ts'
 
-const port = Number(process.env.PORT || 3000)
-const host = process.env.HOST || '0.0.0.0'
-const databasePath = process.env.DATABASE_PATH || 'data/studydeck.db'
+/** The port the environment asked for, or a refusal to start on a bad one. */
+function portNumber(): number {
+  const asked = (process.env.PORT ?? '').trim()
+  if (!asked) return 3000
+  const port = Number(asked)
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    console.error(`PORT must be a number from 1 to 65535, not "${asked}".`)
+    process.exit(1)
+  }
+  return port
+}
+
+const port = portNumber()
+// Loopback by default: the data file holds every note and the saved AI key, and
+// the API has no login. Reaching it from another machine is a choice, not the
+// starting point.
+const host = process.env.HOST || '127.0.0.1'
+// The data file and the build sit beside the project, not next to whatever
+// directory the command was run from: a fresh `data/` there would read as an
+// empty workspace.
+const projectRoot = fileURLToPath(new URL('../../', import.meta.url))
+const asked = process.env.DATABASE_PATH
+const databasePath =
+  asked === undefined
+    ? join(projectRoot, 'data', 'studydeck.db')
+    : asked === ':memory:'
+      ? ':memory:'
+      : resolve(asked)
 const staticDir = resolve(
-  process.env.STATIC_DIR ||
-    fileURLToPath(new URL('../client', import.meta.url)),
+  process.env.STATIC_DIR || join(projectRoot, 'dist', 'client'),
 )
 
-const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json',
-}
-
-function fileResponse(path: string, pathname: string): Response {
-  const type = TYPES[extname(path).toLowerCase()] || 'application/octet-stream'
-  // Vite fingerprints everything under /assets, so those never change.
-  const cache = pathname.startsWith('/assets/')
-    ? 'public, max-age=31536000, immutable'
-    : 'no-cache'
-  const stream = Readable.toWeb(
-    createReadStream(path),
-  ) as unknown as ReadableStream
-  return new Response(stream, {
-    headers: {
-      'content-type': type,
-      'cache-control': cache,
-      'content-length': String(statSync(path).size),
-    },
-  })
-}
-
-/** The built client from `dist/client`, with a single-page fallback. */
-async function serveAsset(request: Request): Promise<Response> {
-  if (request.method !== 'GET' && request.method !== 'HEAD')
-    return new Response('Method not allowed', { status: 405 })
-  const index = join(staticDir, 'index.html')
-  if (!existsSync(index))
-    return new Response(
-      'The client is not built yet. Run `bun run build` first.',
-      { status: 500 },
-    )
-  let pathname: string
+// One server per data file: a second would share its write-ahead log and rotate
+// the same backups folder against the first.
+const releaseLock = (() => {
   try {
-    pathname = decodeURIComponent(new URL(request.url).pathname)
-  } catch {
-    return new Response('Bad request', { status: 400 })
+    return takeLock(databasePath)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+    process.exit(1)
   }
-  if (pathname.endsWith('/')) pathname += 'index.html'
-  const path = resolve(staticDir, `.${pathname}`)
-  if (path.startsWith(staticDir) && existsSync(path) && statSync(path).isFile())
-    return fileResponse(path, pathname)
-  // Client-side routes fall back to the single-page app shell.
-  return fileResponse(index, pathname)
-}
+})()
+process.on('exit', () => releaseLock())
 
 // The app never touches the disk: it lists and reads copies through this.
 const store = databasePath === ':memory:' ? null : fileBackups(databasePath)
@@ -109,7 +85,7 @@ const server = createServer(async (req, res) => {
     const request = toRequest(req)
     const response = apiPath
       ? await app.fetch(request)
-      : await serveAsset(request)
+      : await serveAsset(request, staticDir)
     if (backups && apiPath) backups.after(method, apiPath, response.ok)
     await sendResponse(response, res)
   } catch (error) {
@@ -126,7 +102,13 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(port, host, () => {
-  console.log(`Studydeck on http://localhost:${port}`)
+  console.log(
+    `Studydeck on http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}`,
+  )
+  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1')
+    console.log(
+      `Listening on ${host}: anyone who can reach this machine can open your notes, so keep it to a network you trust.`,
+    )
   console.log(`Your data file: ${resolve(databasePath)}`)
   if (backups)
     console.log(

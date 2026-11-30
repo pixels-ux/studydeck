@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SqlDatabase, SqlStatement, SqlValue } from '../server/sql'
@@ -99,6 +99,17 @@ class SqliteStatement implements SqlStatement {
 
 /** Opens (and creates) the SQLite file behind a Node deployment. */
 export function openDatabase(file: string): SqliteDatabase {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
-  return new SqliteDatabase(file)
+  if (file !== ':memory:')
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  const db = new SqliteDatabase(file)
+  // Every note and the saved AI key are in here. SQLite makes the -wal and
+  // -shm files with the database's own permissions, so this covers them too.
+  if (file !== ':memory:') {
+    try {
+      chmodSync(file, 0o600)
+    } catch {
+      // A file that is not ours to tighten: leave it as its owner set it.
+    }
+  }
+  return db
 }

@@ -116,6 +116,17 @@ to start over. `DATABASE_PATH` points somewhere else if you prefer:
 DATABASE_PATH=~/Documents/studydeck.db bun run dev
 ```
 
+The app listens on `127.0.0.1`, so it is reachable from this computer only.
+There is no login: `HOST=0.0.0.0` opens it to the whole network, and anyone who
+can reach the port can read your notes and spend your saved AI key, so only set
+it on a network you trust. One copy of Studydeck runs on a data file at a time;
+a second one says which process already has it and stops.
+
+Deleting a subject keeps your work: its blocks, tasks, notes and library
+material stay in the notebook and simply lose the subject they were filed
+under. What only makes sense with the subject goes with it, which is its
+syllabus ticks and its library conversation.
+
 Studydeck also keeps copies of its own. Before anything can be emptied — a
 notebook deleted, a backup imported, class setup run again, a revision plan or
 an evening replaced — and every half hour or so while you edit, it writes the
@@ -145,8 +156,9 @@ leaves the workspace untouched. To put a copy back exactly as it was, use
 **Restore** in Settings; **Import a backup** only ever adds.
 
 There is no login: the app trusts whoever can open <http://localhost:3000>. It
-binds to all interfaces by default so it works in a container; on a shared
-machine use `HOST=127.0.0.1 bun start` to keep it loopback-only.
+listens on `127.0.0.1` by default; `HOST=0.0.0.0 bun start` opens it to the
+network, which is what a container needs and what a shared machine should not
+do.
 
 ## Your day
 

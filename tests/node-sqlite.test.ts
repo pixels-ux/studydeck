@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { SqliteDatabase, openDatabase } from '../src/node/sqlite'
 
 let db: SqliteDatabase
@@ -75,4 +78,14 @@ test('a failing batch rolls back the statements before it', async () => {
     .bind(9, 'History', 0)
     .run()
   expect(after.meta.changes).toBe(1)
+})
+
+test('the data file and the folder it lives in are for this account only', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'studydeck-files-'))
+  const file = join(folder, 'data', 'studydeck.db')
+  openDatabase(file).close()
+  // Every note and the saved AI key are in the file.
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+  expect(statSync(join(folder, 'data')).mode & 0o777).toBe(0o700)
+  rmSync(folder, { recursive: true, force: true })
 })

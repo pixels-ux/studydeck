@@ -130,12 +130,19 @@ test('a copy runs before a delete, and now and then while editing', async () => 
   await backups.before('DELETE', '/api/workspace')
   expect(backupFiles(path)).toHaveLength(3)
 
+  // Replacing the revision plan or one evening drops the blocks it covered,
+  // and the minutes timed on them, so each of those earns a copy too.
+  await backups.before('POST', '/api/entries/plan')
+  expect(backupFiles(path)).toHaveLength(4)
+  await backups.before('POST', '/api/entries/day')
+  expect(backupFiles(path)).toHaveLength(5)
+
   // Reading, failing, or typing something that is not destructive adds nothing.
   await backups.before('GET', '/api/workspace')
   await backups.before('POST', '/api/notes')
   backups.after('POST', '/api/notes', false)
   await backups.flush()
-  expect(backupFiles(path)).toHaveLength(3)
+  expect(backupFiles(path)).toHaveLength(5)
 })
 
 test('a wipe is refused when its copy cannot be written', async () => {
@@ -160,6 +167,10 @@ test('a wipe is refused when its copy cannot be written', async () => {
   // An import is how a bad edit gets put right, so it never waits on a copy.
   await backups.before('POST', '/api/import')
   await backups.before('POST', '/api/setup')
+  // A replaced plan or evening is not an emptied notebook either: no copy, and
+  // the request still goes ahead.
+  await backups.before('POST', '/api/entries/plan')
+  await backups.before('POST', '/api/entries/day')
 
   // A workspace with nothing in it loses nothing: the delete may go ahead.
   const emptyFolder = mkdtempSync(join(tmpdir(), 'studydeck-backups-'))

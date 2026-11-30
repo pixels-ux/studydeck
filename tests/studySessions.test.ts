@@ -448,13 +448,18 @@ test('the file carries the key that takes a block’s minutes with it', async ()
       .all<{ table: string; from: string; to: string; on_delete: string }>()
   ).results
   expect(
-    keys.map((key) => ({
-      table: key.table,
-      from: key.from,
-      to: key.to,
-      onDelete: key.on_delete,
-    })),
-  ).toEqual([{ table: 'entries', from: 'entry_id', to: 'id', onDelete: 'CASCADE' }])
+    keys
+      .map((key) => ({
+        table: key.table,
+        from: key.from,
+        to: key.to,
+        onDelete: key.on_delete,
+      }))
+      .sort((a, b) => a.table.localeCompare(b.table)),
+  ).toEqual([
+    { table: 'entries', from: 'entry_id', to: 'id', onDelete: 'CASCADE' },
+    { table: 'subjects', from: 'subject_id', to: 'id', onDelete: 'SET NULL' },
+  ])
 
   // Declaring it is not the same as enforcing it: a row for a block that is
   // not here cannot be written at all.
@@ -516,8 +521,13 @@ test('a file written before the key is rebuilt on open, minus rows with no block
       .prepare("PRAGMA foreign_key_list('study_sessions')")
       .all<{ table: string; on_delete: string }>()
   ).results
-  expect(keys.map((key) => [key.table, key.on_delete])).toEqual([
+  expect(
+    keys
+      .map((key) => [key.table, key.on_delete])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  ).toEqual([
     ['entries', 'CASCADE'],
+    ['subjects', 'SET NULL'],
   ])
 
   // The row with nothing to point at did not survive the rebuild.

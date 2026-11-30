@@ -47,9 +47,16 @@ test('answering a flashcard Again adds it to mistakes per subject in workspace d
   const db = openDatabase(':memory:')
   const app = createApp(db, {})
 
-  // Create a note with flashcards under a subject
+  // The deck is filed under a subject that is really here.
+  const subject = await call(app, '/api/subjects', 'POST', {
+    name: 'Mathematics',
+    color: '#1f6feb',
+  })
+  const subjectId = ((await subject.json()) as { subject: { id: string } }).subject.id
+
+  // Create a note with flashcards under it
   const note = await call(app, '/api/notes', 'POST', {
-    subjectId: 'maths',
+    subjectId,
     title: 'Flashcards · Algebra',
     body: ['Q: What is x?', 'A: It is unknown'].join('\n'),
   })
@@ -72,7 +79,7 @@ test('answering a flashcard Again adds it to mistakes per subject in workspace d
   const workspace = await data(app)
   expect(workspace.mistakes).toBeDefined()
   const mathsMistake = workspace.mistakes.find(
-    (m) => m.subjectId === 'maths',
+    (m) => m.subjectId === subjectId,
   )
   expect(mathsMistake).toBeDefined()
   expect(mathsMistake!.cards).toBe(1)

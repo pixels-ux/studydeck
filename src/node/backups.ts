@@ -36,6 +36,9 @@ const EMPTIES: { method: string; pattern: RegExp }[] = [
 const REPLACES: { method: string; pattern: RegExp }[] = [
   { method: 'POST', pattern: /^\/api\/setup$/ },
   { method: 'POST', pattern: /^\/api\/import$/ },
+  // These two delete the blocks they replace, and the minutes timed on them.
+  { method: 'POST', pattern: /^\/api\/entries\/plan$/ },
+  { method: 'POST', pattern: /^\/api\/entries\/day$/ },
 ]
 
 /** A restore is the one request that must not prune the copy it is putting back. */

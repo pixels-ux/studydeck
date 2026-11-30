@@ -86,6 +86,14 @@ async function logged(
   result: string,
   key = 'abc',
 ) {
+  // The history belongs to a deck, and the key on the table now says so.
+  await db
+    .prepare(
+      `INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at)
+       VALUES ('note-1', ?, NULL, 'Deck', 'Q: a?\nA: b.', 0, 0) ON CONFLICT(id) DO NOTHING`,
+    )
+    .bind(owner)
+    .run()
   await db
     .prepare(
       'INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, ?, ?, ?, ?)',

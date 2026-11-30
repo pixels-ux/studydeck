@@ -588,3 +588,127 @@ test('every delete route has a schema-wide scan beside it', () => {
   })
   expect(missing).toEqual([])
 })
+
+/** The keys a delete leans on, read back from the schema that declares them. */
+test('the schema keys every row that names a subject or a deck', async () => {
+  const db = openDatabase(':memory:')
+  await call(createApp(db, {}), '/api/data')
+  const keys = async (table: string) =>
+    (
+      await db
+        .prepare(`PRAGMA foreign_key_list('${table}')`)
+        .all<{ table: string; from: string; on_delete: string }>()
+    ).results
+      .map((key) => `${key.table}.${key.from} ${key.on_delete}`)
+      .sort()
+
+  for (const table of [
+    'entries',
+    'tasks',
+    'study_notes',
+    'sources',
+    'library_messages',
+  ])
+    expect(await keys(table)).toEqual(['subjects.subject_id SET NULL'])
+  expect(await keys('study_sessions')).toEqual([
+    'entries.entry_id CASCADE',
+    'subjects.subject_id SET NULL',
+  ])
+  // A tick cannot be filed under nothing, so it goes with its subject.
+  expect(await keys('syllabus_progress')).toEqual([
+    'subjects.subject_id CASCADE',
+  ])
+  for (const table of ['card_reviews', 'review_log', 'review_undo'])
+    expect(await keys(table)).toEqual(['study_notes.note_id CASCADE'])
+})
+
+test('an older file gets the keys without losing the rows they allow', async () => {
+  const db = openDatabase(':memory:')
+  // The shape this app shipped before the keys: no foreign keys at all, with a
+  // few rows pointing at subjects and decks that are already gone.
+  await db.batch([
+    db.prepare(
+      "CREATE TABLE subjects (id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, teacher TEXT NOT NULL DEFAULT '', exam_date TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+    ),
+    db.prepare(
+      "CREATE TABLE entries (id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, subject_id TEXT, title TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, day INTEGER NOT NULL, start_min INTEGER NOT NULL, end_min INTEGER NOT NULL, room TEXT NOT NULL DEFAULT '', plan TEXT NOT NULL, date TEXT NOT NULL DEFAULT '')",
+    ),
+    db.prepare(
+      'CREATE TABLE study_notes (id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, subject_id TEXT, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
+    ),
+    db.prepare(
+      `CREATE TABLE card_reviews (owner_sub TEXT NOT NULL, note_id TEXT NOT NULL, card_key TEXT NOT NULL, due_date TEXT NOT NULL, interval_days INTEGER NOT NULL DEFAULT 0, ease INTEGER NOT NULL DEFAULT 250, lapses INTEGER NOT NULL DEFAULT 0, last_result TEXT NOT NULL DEFAULT '', reviewed_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_sub, note_id, card_key))`,
+    ),
+    db.prepare(
+      'CREATE TABLE review_log (owner_sub TEXT NOT NULL, note_id TEXT NOT NULL, card_key TEXT NOT NULL, result TEXT NOT NULL, day TEXT NOT NULL, reviewed_at INTEGER NOT NULL)',
+    ),
+    db.prepare(
+      'CREATE TABLE syllabus_progress (owner_sub TEXT NOT NULL, subject_id TEXT NOT NULL, chapter TEXT NOT NULL, done_at INTEGER NOT NULL, PRIMARY KEY (owner_sub, subject_id, chapter))',
+    ),
+    db.prepare(
+      "INSERT INTO subjects (id, owner_sub, name, color, created_at) VALUES ('sub-1', 'local', 'Science', '#3f6b52', 1)",
+    ),
+    db.prepare(
+      "INSERT INTO entries (id, owner_sub, subject_id, kind, day, start_min, end_min, plan) VALUES ('kept', 'local', 'sub-1', 'study', 0, 1080, 1140, 'regular')",
+    ),
+    db.prepare(
+      "INSERT INTO entries (id, owner_sub, subject_id, kind, day, start_min, end_min, plan) VALUES ('orphan', 'local', 'gone', 'study', 0, 1080, 1140, 'regular')",
+    ),
+    db.prepare(
+      "INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES ('note-1', 'local', 'sub-1', 'Deck', 'Q: a?' || char(10) || 'A: b.', 2, 2)",
+    ),
+    db.prepare(
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date) VALUES ('local', 'note-1', 'abc', '2026-11-30')",
+    ),
+    db.prepare(
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES ('local', 'note-1', 'abc', 'good', '2026-11-29', 3)",
+    ),
+    db.prepare(
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES ('local', 'gone', 'abc', 'good', '2026-11-29', 4)",
+    ),
+    db.prepare(
+      "INSERT INTO syllabus_progress (owner_sub, subject_id, chapter, done_at) VALUES ('local', 'gone', 'Light', 5)",
+    ),
+  ])
+
+  // Opening the app runs the schema, the rebuild and the notebook migration.
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+
+  // Adding a key takes the table apart, so the rows that point at it are still
+  // here: the deck, its schedule and its answer. A key that dropped the table
+  // with enforcement on would have taken them with it.
+  const rows = async (table: string) =>
+    (
+      await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>()
+    )?.n
+  expect(await rows('study_notes')).toBe(1)
+  expect(await rows('card_reviews')).toBe(1)
+  expect(await rows('review_log')).toBe(1)
+  // The keys arrived, on the tables that were taken apart to get them.
+  const keyOn = async (table: string) =>
+    (
+      await db
+        .prepare(`PRAGMA foreign_key_list('${table}')`)
+        .all<{ table: string }>()
+    ).results.map((key) => key.table)
+  expect(await keyOn('entries')).toContain('subjects')
+  expect(await keyOn('study_notes')).toContain('subjects')
+  expect(await keyOn('card_reviews')).toContain('study_notes')
+  // The rows pointing at nothing did not survive.
+  expect(
+    (await db.prepare('SELECT id FROM entries').all<{ id: string }>()).results,
+  ).toEqual([{ id: 'kept' }])
+  expect(await rows('syllabus_progress')).toBe(0)
+  // The keys are live now, so the route can delete a kept block.
+  expect((await remove(app, '/api/entries/kept')).status).toBe(200)
+  expect(await rows('entries')).toBe(0)
+  // And the index a rebuilt table took with it is back.
+  expect(
+    (
+      await db
+        .prepare("PRAGMA index_list('entries')")
+        .all<{ name: string }>()
+    ).results.map((index) => index.name),
+  ).toContain('entries_owner_plan')
+})

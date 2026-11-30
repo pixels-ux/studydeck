@@ -29,7 +29,7 @@ const sessionTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
     owner_sub TEXT NOT NULL,
     date TEXT NOT NULL,
     entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     planned_min INTEGER NOT NULL,
     studied_min INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -50,7 +50,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS entries (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     title TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL,
     day INTEGER NOT NULL,
@@ -64,7 +64,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     title TEXT NOT NULL,
     due_date TEXT NOT NULL DEFAULT '',
     priority TEXT NOT NULL DEFAULT 'normal',
@@ -76,7 +76,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS study_notes (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
     created_at INTEGER NOT NULL,
@@ -100,7 +100,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     title TEXT NOT NULL,
     origin TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL,
@@ -111,7 +111,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS library_messages (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
     role TEXT NOT NULL,
     body TEXT NOT NULL,
     citations TEXT NOT NULL DEFAULT '[]',
@@ -141,7 +141,7 @@ const schema = [
   )`,
   `CREATE TABLE IF NOT EXISTS syllabus_progress (
     owner_sub TEXT NOT NULL,
-    subject_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
     chapter TEXT NOT NULL,
     done_at INTEGER NOT NULL,
     PRIMARY KEY (owner_sub, subject_id, chapter)
@@ -151,7 +151,7 @@ const schema = [
   sessionTable('study_sessions'),
   `CREATE TABLE IF NOT EXISTS card_reviews (
     owner_sub TEXT NOT NULL,
-    note_id TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,
     card_key TEXT NOT NULL,
     due_date TEXT NOT NULL,
     interval_days INTEGER NOT NULL DEFAULT 0,
@@ -164,7 +164,7 @@ const schema = [
   `CREATE INDEX IF NOT EXISTS card_reviews_due ON card_reviews(owner_sub, due_date)`,
   `CREATE TABLE IF NOT EXISTS review_log (
     owner_sub TEXT NOT NULL,
-    note_id TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,
     card_key TEXT NOT NULL,
     result TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -176,7 +176,7 @@ const schema = [
   // like before it, so an undo restores the schedule instead of guessing.
   `CREATE TABLE IF NOT EXISTS review_undo (
     owner_sub TEXT PRIMARY KEY,
-    note_id TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,
     card_key TEXT NOT NULL,
     result TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -269,29 +269,111 @@ export async function migrate(db: SqlDatabase): Promise<void> {
   await db.batch(statements)
 }
 
+/** A table that has to point at a parent, and the rows a rebuild cannot keep. */
+type Key = { table: string; parents: string[]; orphans: string }
+
+/** The rows a table has left pointing at a parent that is gone. */
+const missingParent = (column: string, parent: string) =>
+  `${column} IS NOT NULL AND ${column} NOT IN (SELECT id FROM ${parent})`
+
+const filedSubject = (table: string): Key => ({
+  table,
+  parents: ['subjects'],
+  orphans: missingParent('subject_id', 'subjects'),
+})
+
+const filedNote = (table: string): Key => ({
+  table,
+  parents: ['study_notes'],
+  orphans: missingParent('note_id', 'study_notes'),
+})
+
 /**
- * A file written before the session key existed holds a study_sessions table
- * SQLite cannot add a foreign key to, so it is rebuilt once. Rows whose block
- * is already gone are dropped instead of copied: the new key would refuse
- * them, and nothing could read them anyway.
+ * The keys every table carries. A file that predates one of them is rebuilt
+ * once: SQLite cannot add a foreign key to a table that is already there.
  */
-async function keyStudySessions(db: SqlDatabase): Promise<void> {
-  const keys = await db.prepare("PRAGMA foreign_key_list('study_sessions')").all()
-  if (keys.results.length > 0) return
-  const staged = 'study_sessions_keyed'
-  await db.batch([
-    db.prepare(
-      'DELETE FROM study_sessions WHERE entry_id NOT IN (SELECT id FROM entries)',
-    ),
-    db.prepare(`DROP TABLE IF EXISTS ${staged}`),
-    db.prepare(sessionTable(staged)),
-    db.prepare(
-      `INSERT INTO ${staged} (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at)
-       SELECT owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at FROM study_sessions`,
-    ),
-    db.prepare('DROP TABLE study_sessions'),
-    db.prepare(`ALTER TABLE ${staged} RENAME TO study_sessions`),
-  ])
+const KEYS: Key[] = [
+  filedSubject('entries'),
+  filedSubject('tasks'),
+  filedSubject('study_notes'),
+  filedSubject('sources'),
+  filedSubject('library_messages'),
+  {
+    table: 'syllabus_progress',
+    parents: ['subjects'],
+    orphans: 'subject_id NOT IN (SELECT id FROM subjects)',
+  },
+  // The timer's row goes with its block, and keeps no subject of its own.
+  {
+    table: 'study_sessions',
+    parents: ['entries', 'subjects'],
+    orphans: `${missingParent('entry_id', 'entries')} OR ${missingParent(
+      'subject_id',
+      'subjects',
+    )}`,
+  },
+  filedNote('card_reviews'),
+  filedNote('review_log'),
+  filedNote('review_undo'),
+]
+
+/** The schema's own CREATE TABLE for a name, so a rebuild cannot drift from it. */
+function tableDdl(table: string, name = table): string {
+  const marker = `CREATE TABLE IF NOT EXISTS ${table} (`
+  const sql = schema.find((entry) => entry.startsWith(marker))
+  if (!sql) throw new Error(`No schema entry for ${table}`)
+  return sql.replace(marker, `CREATE TABLE IF NOT EXISTS ${name} (`)
+}
+
+/**
+ * A file written before a table carried its keys holds one SQLite will not
+ * take a foreign key onto, so the table is rebuilt once. Rows whose parent is
+ * already gone are dropped instead of copied: the new key would refuse them,
+ * and nothing could read them anyway.
+ */
+async function keyTables(db: SqlDatabase): Promise<void> {
+  const pending: Key[] = []
+  for (const key of KEYS) {
+    const keys = await db
+      .prepare(`PRAGMA foreign_key_list('${key.table}')`)
+      .all<{ table: string }>()
+    const held = new Set(keys.results.map((row) => row.table))
+    if (!key.parents.every((parent) => held.has(parent))) pending.push(key)
+  }
+  if (pending.length === 0) return
+
+  // Dropping a table with enforcement on would take the rows that point at it
+  // with it, so the copy runs with the keys off and turns them back on.
+  await db.prepare('PRAGMA foreign_keys = OFF').run()
+  try {
+    for (const key of pending) {
+      const staged = `${key.table}_keyed`
+      const columns = (
+        await db
+          .prepare(`PRAGMA table_info('${key.table}')`)
+          .all<{ name: string }>()
+      ).results.map((column) => column.name)
+      const list = columns.join(', ')
+      await db.batch([
+        db.prepare(`DELETE FROM ${key.table} WHERE ${key.orphans}`),
+        db.prepare(`DROP TABLE IF EXISTS ${staged}`),
+        db.prepare(tableDdl(key.table, staged)),
+        db.prepare(
+          `INSERT INTO ${staged} (${list}) SELECT ${list} FROM ${key.table}`,
+        ),
+        db.prepare(`DROP TABLE ${key.table}`),
+        db.prepare(`ALTER TABLE ${staged} RENAME TO ${key.table}`),
+      ])
+    }
+    // A dropped table takes its indexes with it; the schema puts them back.
+    await db.batch(
+      schema
+        .filter((sql) => sql.startsWith('CREATE INDEX'))
+        .map((sql) => db.prepare(sql)),
+    )
+  } finally {
+    await db.prepare('PRAGMA foreign_keys = ON').run()
+  }
 }
 
 const ready = new WeakMap<SqlDatabase, Promise<void>>()
@@ -300,7 +382,7 @@ export function ensureSchema(db: SqlDatabase): Promise<void> {
   if (!pending) {
     pending = db
       .batch(schema.map((sql) => db.prepare(sql)))
-      .then(() => keyStudySessions(db))
+      .then(() => keyTables(db))
       .then(() => migrate(db))
       .catch((error) => {
         ready.delete(db)

@@ -117,9 +117,10 @@ DATABASE_PATH=~/Documents/studydeck.db bun run dev
 ```
 
 Studydeck also keeps copies of its own. Before anything can be emptied — a
-notebook deleted, a backup imported, class setup run again — and every half hour
-or so while you edit, it writes the same JSON as **Download a backup** into a
-`backups/` folder beside the data file, and keeps the newest seven. They never
+notebook deleted, a backup imported, class setup run again, a revision plan or
+an evening replaced — and every half hour or so while you edit, it writes the
+same JSON as **Download a backup** into a `backups/` folder beside the data
+file, and keeps the newest seven. They never
 hold an API key. **Settings → Your data** lists them newest first, naming the
 notebooks each copy holds and how much is in them, so two copies from the same
 afternoon can be told apart; **Restore** puts one back in a single step,

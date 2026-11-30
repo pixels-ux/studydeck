@@ -2252,40 +2252,8 @@ export function createApp(
       .bind(id, owner)
       .first()
     if (!removed) return c.json({ error: 'Subject not found.' }, 404)
-    await db.batch([
-      db
-        .prepare('UPDATE entries SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?')
-        .bind(id, owner),
-      db
-        .prepare('UPDATE tasks SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?')
-        .bind(id, owner),
-      db
-        .prepare(
-          'UPDATE study_notes SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
-        )
-        .bind(id, owner),
-      db
-        .prepare(
-          'UPDATE sources SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
-        )
-        .bind(id, owner),
-      db
-        .prepare(
-          'UPDATE library_messages SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
-        )
-        .bind(id, owner),
-      // The timer's row keeps the subject its block was filed under.
-      db
-        .prepare(
-          'UPDATE study_sessions SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
-        )
-        .bind(id, owner),
-      db
-        .prepare(
-          'DELETE FROM syllabus_progress WHERE subject_id = ? AND owner_sub = ?',
-        )
-        .bind(id, owner),
-    ])
+    // The keys on every row that names a subject clear the id, and the ticks
+    // filed under it go with it, so no table keeps an id nothing can resolve.
     return c.json({ ok: true })
   })
 
@@ -2609,19 +2577,7 @@ export function createApp(
     if (!removed) return c.json({ error: 'Note not found.' }, 404)
     // A deck's review history goes when the deck does: its schedule, the
     // answers it logged and the one the Review screen could still take back.
-    await db.batch([
-      db
-        .prepare('DELETE FROM card_reviews WHERE note_id = ? AND owner_sub = ?')
-        .bind(id, owner),
-      db
-        .prepare('DELETE FROM review_log WHERE owner_sub = ? AND note_id = ?')
-        .bind(owner, id),
-      db
-        .prepare(
-          'DELETE FROM review_undo WHERE owner_sub = ? AND note_id = ?',
-        )
-        .bind(owner, id),
-    ])
+    // The keys on those tables do it, so no path can forget the cleanup.
     return c.json({ ok: true })
   })
 

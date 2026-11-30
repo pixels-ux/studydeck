@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test'
 import { addDays } from '../src/client/dates'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
-import { NOTEBOOK_TABLES, OWNER_ONLY_TABLES, scopedOwner } from '../src/server/db'
+import {
+  BASE_OWNER,
+  NOTEBOOK_TABLES,
+  OWNER_ONLY_TABLES,
+  scopedOwner,
+} from '../src/server/db'
 import { localToday } from '../src/shared/today'
 
 const call = (
@@ -10,10 +15,15 @@ const call = (
   path: string,
   method = 'GET',
   body?: unknown,
+  notebook?: string,
 ) =>
   app.request(`http://localhost${path}`, {
     method,
-    headers: { Origin: 'http://localhost', 'Content-Type': 'application/json' },
+    headers: {
+      Origin: 'http://localhost',
+      'Content-Type': 'application/json',
+      ...(notebook ? { 'x-notebook': notebook } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
 
@@ -51,6 +61,122 @@ const columnsHolding = async (
     if (row?.n) holding.push(column)
   }
   return holding.sort()
+}
+
+/**
+ * One row in every table that moves with a notebook, so a delete cannot pass
+ * because the table was never filled. The class setup and the AI key belong to
+ * the whole install and are seeded too, so a check can say what must survive.
+ */
+async function seedEveryTable(
+  db: ReturnType<typeof openDatabase>,
+  app: ReturnType<typeof createApp>,
+  notebookId: string,
+) {
+  const owner = scopedOwner(notebookId)
+  const today = localToday()
+  const inBook = (path: string, method = 'GET', body?: unknown) =>
+    call(app, path, method, body, notebookId)
+
+  const subject = (
+    (await (
+      await inBook('/api/subjects', 'POST', { name: 'Science', color: '#3f6b52' })
+    ).json()) as { subject: { id: string } }
+  ).subject
+  const entry = (
+    (await (
+      await inBook('/api/entries', 'POST', {
+        subjectId: subject.id,
+        title: 'Revision',
+        kind: 'study',
+        plan: 'intensive',
+        date: today,
+        startMin: 1080,
+        endMin: 1140,
+      })
+    ).json()) as { entry: { id: string } }
+  ).entry
+  await inBook('/api/study-sessions', 'POST', {
+    date: today,
+    entryId: entry.id,
+    minutes: 15,
+  })
+  await inBook('/api/tasks', 'POST', { title: 'Problem set', priority: 'normal' })
+  const note = (
+    (await (
+      await inBook('/api/notes', 'POST', { title: 'Deck', body: 'Q: a?\nA: b.' })
+    ).json()) as { note: { id: string } }
+  ).note
+  await inBook('/api/sources', 'POST', {
+    title: 'Chapter',
+    origin: 'Pasted',
+    body: 'Some material.',
+  })
+  await inBook('/api/syllabus', 'POST', {
+    subjectId: subject.id,
+    chapter: 'Light',
+    done: true,
+  })
+  // The tables no route writes on its own, straight into the file.
+  await db
+    .prepare(
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
+    )
+    .bind(owner, note.id)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, note.id, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+    )
+    .bind(owner, note.id, Date.now())
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO day_logs (owner_sub, date, school, coaching, homework, free_from, free_until, brief, updated_at) VALUES (?, '2026-11-30', '[]', 'null', '[]', 960, 1200, '', ?)",
+    )
+    .bind(owner, Date.now())
+    .run()
+  // Two conversations: one filed under the subject, one not filed anywhere.
+  const messages = { filed: 'msg-filed', unfiled: 'msg-unfiled' }
+  const filed: [string, string | null][] = [
+    [messages.filed, subject.id],
+    [messages.unfiled, null],
+  ]
+  for (const [id, subjectId] of filed)
+    await db
+      .prepare(
+        "INSERT INTO library_messages (id, owner_sub, subject_id, role, body, citations, created_at) VALUES (?, ?, ?, 'student', 'Question', '[]', ?)",
+      )
+      .bind(id, owner, subjectId, Date.now())
+      .run()
+  await db
+    .prepare(
+      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES ('action-seeded', ?, 'Action', 'Prompt', ?, ?)",
+    )
+    .bind(owner, Date.now(), Date.now())
+    .run()
+  // What belongs to the install rather than the book, which no notebook delete
+  // may take: the class setup and the saved AI key.
+  await db
+    .prepare(
+      "INSERT INTO profiles (owner_sub, class_level, school_days, school_start, school_end, period_length, study_hours, setup_at) VALUES (?, 10, '0,1,2,3,4', 480, 900, 45, 3, 111)",
+    )
+    .bind(BASE_OWNER)
+    .run()
+  await db
+    .prepare(
+      "INSERT INTO ai_keys (owner_sub, provider, model, base_url, api_key, updated_at) VALUES (?, 'freebuff', '', '', '', 111)",
+    )
+    .bind(BASE_OWNER)
+    .run()
+
+  return { owner, subject, entry, note, messages }
 }
 
 /**
@@ -213,101 +339,12 @@ test('deleting a notebook leaves none of its rows in any table', async () => {
   const db = openDatabase(':memory:')
   const app = createApp(db, {})
   await call(app, '/api/data')
-  const today = localToday()
   const created = await call(app, '/api/notebooks', 'POST', { name: 'Throwaway' })
   const notebookId = ((await created.json()) as { notebook: { id: string } }).notebook.id
-  const owner = scopedOwner(notebookId)
-
-  const inBook = (path: string, method = 'GET', body?: unknown) =>
-    app.request(`http://localhost${path}`, {
-      method,
-      headers: {
-        Origin: 'http://localhost',
-        'Content-Type': 'application/json',
-        'x-notebook': notebookId,
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
 
   // One row in every table that carries the notebook's owner.
-  const subject = (
-    (await (await inBook('/api/subjects', 'POST', { name: 'Science', color: '#3f6b52' })).json()) as {
-      subject: { id: string }
-    }
-  ).subject
-  const entry = (
-    (await (
-      await inBook('/api/entries', 'POST', {
-        subjectId: subject.id,
-        title: 'Revision',
-        kind: 'study',
-        plan: 'intensive',
-        date: today,
-        startMin: 1080,
-        endMin: 1140,
-      })
-    ).json()) as { entry: { id: string } }
-  ).entry
-  await inBook('/api/study-sessions', 'POST', {
-    date: today,
-    entryId: entry.id,
-    minutes: 15,
-  })
-  await inBook('/api/tasks', 'POST', { title: 'Problem set', priority: 'normal' })
-  const note = (
-    (await (
-      await inBook('/api/notes', 'POST', { title: 'Deck', body: 'Q: a?\nA: b.' })
-    ).json()) as { note: { id: string } }
-  ).note
-  await inBook('/api/sources', 'POST', {
-    title: 'Chapter',
-    origin: 'Pasted',
-    body: 'Some material.',
-  })
-  await inBook('/api/syllabus', 'POST', {
-    subjectId: subject.id,
-    chapter: 'Light',
-    done: true,
-  })
-  await db
-    .prepare(
-      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
-    )
-    .bind(owner, note.id)
-    .run()
-  await db
-    .prepare(
-      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
-    )
-    .bind(owner, note.id, Date.now())
-    .run()
-  await db
-    .prepare(
-      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
-    )
-    .bind(owner, note.id, Date.now())
-    .run()
-  await db
-    .prepare(
-      "INSERT INTO day_logs (owner_sub, date, school, coaching, homework, free_from, free_until, brief, updated_at) VALUES (?, '2026-11-30', '[]', 'null', '[]', 960, 1200, '', ?)",
-    )
-    .bind(owner, Date.now())
-    .run()
-  await db
-    .prepare(
-      "INSERT INTO library_messages (id, owner_sub, subject_id, role, body, citations, created_at) VALUES (?, ?, NULL, 'student', 'Question', '[]', ?)",
-    )
-    .bind(crypto.randomUUID(), owner, Date.now())
-    .run()
-  await db
-    .prepare(
-      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES (?, ?, 'Action', 'Prompt', ?, ?)",
-    )
-    .bind(crypto.randomUUID(), owner, Date.now(), Date.now())
-    .run()
+  const { owner } = await seedEveryTable(db, app, notebookId)
 
-  // Every table whose rows move with the notebook, so the check below cannot
-  // pass because a table was never filled.
   const named = [
     'ai_actions.owner_sub',
     'card_reviews.owner_sub',
@@ -332,4 +369,71 @@ test('deleting a notebook leaves none of its rows in any table', async () => {
   // The book's id and every row scoped to it are gone from every table.
   expect(await columnsHolding(db, notebookId)).toEqual([])
   expect(await columnsHolding(db, owner)).toEqual([])
+})
+
+test('emptying a notebook leaves none of its rows in any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner } = await seedEveryTable(db, app, data.notebookId)
+
+  // Every table that moves with the book holds a row for it, so a table this
+  // route forgets leaves something behind and fails below.
+  const before = await columnsHolding(db, owner)
+  for (const table of NOTEBOOK_TABLES)
+    expect(before).toContain(`${table}.owner_sub`)
+
+  expect((await call(app, '/api/workspace', 'DELETE')).status).toBe(200)
+
+  expect(await columnsHolding(db, owner)).toEqual([])
+  // The book, the class setup and the AI key stay: this empties a notebook, it
+  // does not make a new install.
+  expect(await columnsHolding(db, BASE_OWNER)).toEqual([
+    'ai_keys.owner_sub',
+    'notebooks.owner_sub',
+    'profiles.owner_sub',
+  ])
+})
+
+test('clearing a library conversation leaves no message behind anywhere', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { owner, subject, messages } = await seedEveryTable(
+    db,
+    app,
+    data.notebookId,
+  )
+  expect(await columnsHolding(db, messages.filed)).toEqual(['library_messages.id'])
+  expect(await columnsHolding(db, messages.unfiled)).toEqual([
+    'library_messages.id',
+  ])
+
+  // One subject's exchange goes. A table added later that names a message
+  // fails here instead of keeping a row nothing can show.
+  const cleared = await call(
+    app,
+    `/api/library/messages?subjectId=${subject.id}`,
+    'DELETE',
+  )
+  expect(cleared.status).toBe(200)
+  expect(await columnsHolding(db, messages.filed)).toEqual([])
+  // The unfiled conversation is a different one, and stays.
+  expect(await columnsHolding(db, messages.unfiled)).toEqual([
+    'library_messages.id',
+  ])
+
+  // Clearing what is not filed anywhere takes the rest, and nothing else.
+  expect((await call(app, '/api/library/messages', 'DELETE')).status).toBe(200)
+  expect(await columnsHolding(db, messages.unfiled)).toEqual([])
+  const left = await columnsHolding(db, owner)
+  for (const table of NOTEBOOK_TABLES.filter(
+    (name) => name !== 'library_messages',
+  ))
+    expect(left).toContain(`${table}.owner_sub`)
+  expect(left).not.toContain('library_messages.owner_sub')
 })

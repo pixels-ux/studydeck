@@ -114,6 +114,37 @@ test('the streak counts days in a row, and today stays open', async () => {
   expect((await reviewStats(db, owner, '2026-11-27')).streak).toBe(0)
 })
 
+test('deleting a deck takes its own answers out of the history', async () => {
+  const { db, app, owner } = await seeded()
+  const note = async (title: string) => {
+    const created = await call(app, '/api/notes', 'POST', { title, body: 'Q: a?\nA: b.' })
+    return ((await created.json()) as { note: { id: string } }).note.id
+  }
+  const gone = await note('Deck to delete')
+  const kept = await note('Deck to keep')
+  const log = (noteId: string, key: string) =>
+    db
+      .prepare(
+        'INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .bind(owner, noteId, key, 'good', '2026-11-25', Date.parse('2026-11-25T12:00:00Z'))
+      .run()
+  await log(gone, 'a')
+  await log(kept, 'b')
+
+  expect((await call(app, `/api/notes/${gone}`, 'DELETE')).status).toBe(200)
+
+  // The deleted deck's answers go with it; the other deck keeps its own.
+  expect(
+    (
+      await db
+        .prepare('SELECT note_id FROM review_log ORDER BY note_id')
+        .all<{ note_id: string }>()
+    ).results,
+  ).toEqual([{ note_id: kept }])
+  expect(await reviewStats(db, owner, '2026-11-25')).toMatchObject({ total: 1 })
+})
+
 test('missed days and the recall share are read from the answers', async () => {
   const { db, owner } = await seeded()
   await logged(db, owner, '2026-11-10', 'again')

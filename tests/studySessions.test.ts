@@ -414,6 +414,29 @@ test('no block-removing path leaves minutes timed against a block that is gone',
   expect(await timedBlocks(db)).toEqual([])
 })
 
+test('deleting a subject clears it from the minutes timed against its blocks', async () => {
+  const { db, app, subjectId, block } = await workspace()
+  const timed = await block({})
+
+  const rows = async () =>
+    (
+      await db
+        .prepare('SELECT entry_id, subject_id FROM study_sessions')
+        .all<{ entry_id: string; subject_id: string | null }>()
+    ).results
+
+  expect(await rows()).toEqual([{ entry_id: timed, subject_id: subjectId }])
+  expect((await call(app, `/api/subjects/${subjectId}`, 'DELETE')).status).toBe(200)
+
+  // Nobody files minutes under a subject that is gone, so the row says the
+  // same thing the block does: no subject, still timed.
+  expect(await rows()).toEqual([{ entry_id: timed, subject_id: null }])
+  const data = (await (await call(app, '/api/data')).json()) as {
+    sessions: StudySession[]
+  }
+  expect(data.sessions).toMatchObject([{ entryId: timed, subjectId: null }])
+})
+
 test('the file carries the key that takes a block’s minutes with it', async () => {
   const db = openDatabase(':memory:')
   const app = createApp(db, {})

@@ -2175,6 +2175,12 @@ export function createApp(
           'UPDATE library_messages SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
         )
         .bind(id, owner),
+      // The timer's row keeps the subject its block was filed under.
+      db
+        .prepare(
+          'UPDATE study_sessions SET subject_id = NULL WHERE subject_id = ? AND owner_sub = ?',
+        )
+        .bind(id, owner),
       db
         .prepare(
           'DELETE FROM syllabus_progress WHERE subject_id = ? AND owner_sub = ?',
@@ -2502,12 +2508,15 @@ export function createApp(
       .bind(id, owner)
       .first()
     if (!removed) return c.json({ error: 'Note not found.' }, 404)
-    // A deck's review history goes when the deck does, including the answer
-    // the Review screen could still have taken back.
+    // A deck's review history goes when the deck does: its schedule, the
+    // answers it logged and the one the Review screen could still take back.
     await db.batch([
       db
         .prepare('DELETE FROM card_reviews WHERE note_id = ? AND owner_sub = ?')
         .bind(id, owner),
+      db
+        .prepare('DELETE FROM review_log WHERE owner_sub = ? AND note_id = ?')
+        .bind(owner, id),
       db
         .prepare(
           'DELETE FROM review_undo WHERE owner_sub = ? AND note_id = ?',

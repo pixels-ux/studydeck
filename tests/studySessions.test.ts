@@ -226,3 +226,102 @@ test('deleting a block takes the minutes timed against it', async () => {
   // A block that is not here is still a 404, and the delete is not retried.
   expect((await call(app, `/api/entries/${gone}`, 'DELETE')).status).toBe(404)
 })
+
+/** The blocks the timer has minutes for, read from the file itself. */
+const timedBlocks = async (db: ReturnType<typeof openDatabase>) =>
+  (
+    await db
+      .prepare('SELECT entry_id FROM study_sessions ORDER BY entry_id')
+      .all<{ entry_id: string }>()
+  ).results.map((row) => row.entry_id)
+
+/** A test app with a subject, a block maker and a timer that records minutes. */
+const workspace = async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const today = localToday()
+  const made = await call(app, '/api/subjects', 'POST', {
+    name: 'Science',
+    color: '#3f6b52',
+    teacher: '',
+    examDate: addDays(today, 30),
+  })
+  const subjectId = (await made.json()).subject.id as string
+  const block = async (patch: Record<string, unknown>) => {
+    const created = await call(app, '/api/entries', 'POST', {
+      subjectId,
+      title: 'Revision',
+      kind: 'study',
+      plan: 'intensive',
+      date: today,
+      startMin: 1080,
+      endMin: 1140,
+      ...patch,
+    })
+    expect(created.status).toBe(201)
+    const id = (await created.json()).entry.id as string
+    const timed = await call(app, '/api/study-sessions', 'POST', {
+      date: today,
+      entryId: id,
+      minutes: 20,
+    })
+    expect(timed.status).toBe(200)
+    return id
+  }
+  return { db, app, today, subjectId, block }
+}
+
+test('replacing the revision plan takes the minutes timed against the old blocks', async () => {
+  const { db, app, today, subjectId, block } = await workspace()
+
+  await block({ date: today })
+  await block({ date: today, startMin: 1140, endMin: 1200 })
+  // A weekly block is not part of the evening plan and must keep its minutes.
+  const weekly = await block({ plan: 'regular', day: 0, date: '' })
+
+  expect(await timedBlocks(db)).toHaveLength(3)
+
+  const replaced = await call(app, '/api/entries/plan', 'POST', {
+    entries: [
+      {
+        subjectId,
+        title: 'Revision',
+        kind: 'study',
+        plan: 'intensive',
+        date: today,
+        startMin: 1080,
+        endMin: 1140,
+      },
+    ],
+  })
+  expect(replaced.status).toBe(200)
+
+  // The old plan is replaced by new rows, so its minutes went with it.
+  expect(await timedBlocks(db)).toEqual([weekly])
+})
+
+test('replacing one evening takes only that evening\'s minutes', async () => {
+  const { db, app, today, subjectId, block } = await workspace()
+
+  await block({ date: today })
+  const tomorrow = await block({ date: addDays(today, 1) })
+
+  const replaced = await call(app, '/api/entries/day', 'POST', {
+    date: today,
+    entries: [
+      {
+        subjectId,
+        title: 'Revision',
+        kind: 'study',
+        plan: 'intensive',
+        date: today,
+        startMin: 1080,
+        endMin: 1140,
+      },
+    ],
+  })
+  expect(replaced.status).toBe(200)
+
+  // Only tonight was rebuilt; tomorrow's block still holds its own minutes.
+  expect(await timedBlocks(db)).toEqual([tomorrow])
+})

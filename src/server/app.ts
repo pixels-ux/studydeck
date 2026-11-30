@@ -408,6 +408,26 @@ function insertEntry(
     )
 }
 
+/**
+ * The minutes the timer recorded against the blocks a delete is about to
+ * remove. A study session exists only to point at its block, so it goes in the
+ * same batch as the block rather than being left with nothing to read.
+ */
+function dropEntrySessions(
+  db: SqlDatabase,
+  owner: string,
+  where = '1 = 1',
+  ...values: (string | number)[]
+): SqlStatement {
+  return db
+    .prepare(
+      `DELETE FROM study_sessions
+       WHERE owner_sub = ?
+         AND entry_id IN (SELECT id FROM entries WHERE owner_sub = ? AND ${where})`,
+    )
+    .bind(owner, owner, ...values)
+}
+
 /*
  * Reading a backup back in. Every row is held to the same limits as a typed
  * row, then merged with what is already here: an id that exists, a day that
@@ -2082,6 +2102,7 @@ export function createApp(
       )
 
     const statements = [
+      dropEntrySessions(db, owner),
       db.prepare('DELETE FROM entries WHERE owner_sub = ?').bind(owner),
       profileStatement,
       ...subjectStatements,
@@ -2365,10 +2386,14 @@ export function createApp(
       inputs.push(parsed)
     }
     const owner = c.get('owner')
-    await db
-      .prepare('DELETE FROM entries WHERE plan = ? AND owner_sub = ?')
-      .bind('intensive', owner)
-      .run()
+    // The plan being replaced carries the timer's minutes, so the rows that
+    // point at those blocks go with them, in one transaction.
+    await db.batch([
+      dropEntrySessions(db, owner, 'plan = ?', 'intensive'),
+      db
+        .prepare('DELETE FROM entries WHERE plan = ? AND owner_sub = ?')
+        .bind('intensive', owner),
+    ])
     for (let index = 0; index < inputs.length; index += 50) {
       await db.batch(
         inputs
@@ -3228,12 +3253,15 @@ export function createApp(
       inputs.push(parsed)
     }
     const owner = c.get('owner')
-    await db
-      .prepare(
-        `DELETE FROM entries WHERE owner_sub = ? AND plan = 'intensive' AND date = ?`,
-      )
-      .bind(owner, date)
-      .run()
+    // Only this day's blocks are replaced, so only their minutes go with them.
+    await db.batch([
+      dropEntrySessions(db, owner, "plan = 'intensive' AND date = ?", date),
+      db
+        .prepare(
+          `DELETE FROM entries WHERE owner_sub = ? AND plan = 'intensive' AND date = ?`,
+        )
+        .bind(owner, date),
+    ])
     for (let index = 0; index < inputs.length; index += 50) {
       await db.batch(
         inputs

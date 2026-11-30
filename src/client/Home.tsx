@@ -484,9 +484,9 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
               {worstLate
                 ? `At the pace you are ticking, ${late.length} of ${landings.length} subject${
                     landings.length === 1 ? '' : 's'
-                  } land after the exam — ${worstLate.row.subjectName} ${
-                    -worstLate.days
-                  } day${worstLate.days === -1 ? '' : 's'} past it.`
+                  } ${landings.length === 1 ? 'lands' : 'land'} after the exam — ${
+                    worstLate.row.subjectName
+                  } ${-worstLate.days} day${worstLate.days === -1 ? '' : 's'} past it.`
                 : 'At the pace you are ticking, every subject with a projection lands before its exam.'}
             </p>
           ) : null}

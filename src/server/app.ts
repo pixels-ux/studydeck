@@ -2276,8 +2276,9 @@ export function createApp(
       .bind(id, owner)
       .first()
     if (!removed) return c.json({ error: 'Subject not found.' }, 404)
-    // The keys on every row that names a subject clear the id, and the ticks
-    // filed under it go with it, so no table keeps an id nothing can resolve.
+    // The keys do the rest: the student's own rows lose the id and stay, and
+    // the ticks and the library conversation filed under it go with it, so no
+    // table keeps an id nothing can resolve.
     return c.json({ ok: true })
   })
 

@@ -139,19 +139,19 @@ async function seedEveryTable(
   // The tables no route writes on its own, straight into the file.
   await db
     .prepare(
-      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'abc123', '2026-12-01', 1, 250, 0, 'good', 0)",
     )
     .bind(owner, note.id)
     .run()
   await db
     .prepare(
-      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'abc123', 'good', '2026-11-30', ?)",
     )
     .bind(owner, note.id, Date.now())
     .run()
   await db
     .prepare(
-      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'abc123', 'good', '2026-11-30', ?)",
     )
     .bind(owner, note.id, Date.now())
     .run()
@@ -176,7 +176,7 @@ async function seedEveryTable(
       .run()
   await db
     .prepare(
-      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES ('action-seeded', ?, 'Action', 'Prompt', ?, ?)",
+      "INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES ('action-seeded', ?, 'Action', 'Explain this chapter in full.', ?, ?)",
     )
     .bind(owner, Date.now(), Date.now())
     .run()
@@ -331,19 +331,19 @@ test('deleting a deck leaves its id in no column of any table', async () => {
   // The deck's schedule, its answers and the one undo could take back.
   await db
     .prepare(
-      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'card-1', '2026-12-01', 1, 250, 0, 'good', 0)",
+      "INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, 'abc123', '2026-12-01', 1, 250, 0, 'good', 0)",
     )
     .bind(owner, noteId)
     .run()
   await db
     .prepare(
-      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+      "INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'abc123', 'good', '2026-11-30', ?)",
     )
     .bind(owner, noteId, Date.now())
     .run()
   await db
     .prepare(
-      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'card-1', 'good', '2026-11-30', ?)",
+      "INSERT INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, 'abc123', 'good', '2026-11-30', ?)",
     )
     .bind(owner, noteId, Date.now())
     .run()
@@ -463,6 +463,87 @@ test('clearing a library conversation leaves no message behind anywhere', async 
   ))
     expect(left).toContain(`${table}.owner_sub`)
   expect(left).not.toContain('library_messages.owner_sub')
+})
+
+test('a deleted subject takes its library conversation with it', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const { subject, messages } = await seedEveryTable(db, app, data.notebookId)
+
+  // The exchange is about the subject, so it cannot outlive it as an unfiled
+  // conversation: the next clear of the unfiled chat would wipe it and say
+  // nothing about where it went.
+  expect((await remove(app, `/api/subjects/${subject.id}`)).status).toBe(200)
+  expect(await columnsHolding(db, messages.filed)).toEqual([])
+  // What was never filed is untouched, and the clear still only takes that.
+  expect(await columnsHolding(db, messages.unfiled)).toEqual([
+    'library_messages.id',
+  ])
+  expect((await remove(app, '/api/library/messages')).status).toBe(200)
+  expect(await columnsHolding(db, messages.unfiled)).toEqual([])
+})
+
+test('restoring a copy leaves nothing of the workspace it replaced', async () => {
+  // The copy: a workspace filled the same way, written out as JSON.
+  const source = openDatabase(':memory:')
+  const sourceApp = createApp(source, {})
+  const sourceBook = (
+    (await (await call(sourceApp, '/api/data')).json()) as {
+      notebookId: string
+    }
+  ).notebookId
+  const copied = await seedEveryTable(source, sourceApp, sourceBook)
+  const copy = await (await call(sourceApp, '/api/export')).text()
+
+  // The workspace it lands on: every table filled with rows of its own.
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {}, {
+    backups: {
+      list: () => [],
+      read: (name: string) => (name === 'copy.json' ? copy : null),
+    },
+  })
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const live = await seedEveryTable(db, app, data.notebookId)
+
+  const restored = await call(app, '/api/backups/copy.json/restore', 'POST')
+  expect(restored.status).toBe(200)
+
+  // Every row of the replaced workspace is gone, whatever holds it: the
+  // subject, the block, the minutes the timer ran, the task, the deck, the
+  // material, and the notebook they were filed in.
+  for (const id of [
+    live.subject.id,
+    live.entry.id,
+    live.task.id,
+    live.note.id,
+    live.source.id,
+    data.notebookId,
+  ])
+    expect(await columnsHolding(db, id)).toEqual([])
+  // The rest have no id of their own, so a table added later that keeps one
+  // of them under the replaced book fails here.
+  expect(await columnsHolding(db, live.owner)).toEqual([])
+
+  // What the copy holds is back, timed minutes included. A copy never carries
+  // the one-step undo, which is the last review rather than history.
+  const back = await columnsHolding(db, copied.owner)
+  for (const table of NOTEBOOK_TABLES.filter((name) => name !== 'review_undo'))
+    expect(back).toContain(`${table}.owner_sub`)
+  const minutes = (
+    await db
+      .prepare('SELECT studied_min FROM study_sessions WHERE owner_sub = ?')
+      .bind(copied.owner)
+      .all<{ studied_min: number }>()
+  ).results
+  expect(minutes).toEqual([{ studied_min: 15 }])
+  // And the notebook that came back with it is the copy's, not the replaced one.
+  expect(await columnsHolding(db, sourceBook)).toEqual(['notebooks.id'])
 })
 
 test('deleting a block leaves its id and its minutes in no column of any table', async () => {
@@ -602,14 +683,13 @@ test('the schema keys every row that names a subject or a deck', async () => {
       .map((key) => `${key.table}.${key.from} ${key.on_delete}`)
       .sort()
 
-  for (const table of [
-    'entries',
-    'tasks',
-    'study_notes',
-    'sources',
-    'library_messages',
-  ])
+  for (const table of ['entries', 'tasks', 'study_notes', 'sources'])
     expect(await keys(table)).toEqual(['subjects.subject_id SET NULL'])
+  // A library exchange is about its subject, so it goes when the subject does
+  // rather than sliding into the unfiled conversation.
+  expect(await keys('library_messages')).toEqual([
+    'subjects.subject_id CASCADE',
+  ])
   expect(await keys('study_sessions')).toEqual([
     'entries.entry_id CASCADE',
     'subjects.subject_id SET NULL',

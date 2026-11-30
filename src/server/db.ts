@@ -111,7 +111,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS library_messages (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
-    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     body TEXT NOT NULL,
     citations TEXT NOT NULL DEFAULT '[]',
@@ -275,7 +275,8 @@ export async function migrate(db: SqlDatabase): Promise<void> {
  */
 type Key = {
   table: string
-  parents: string[]
+  /** What the table has to point at, and what its key does when that goes. */
+  keys: { parent: string; on: 'CASCADE' | 'SET NULL' }[]
   /** Rows the key would refuse, which go. */
   purge?: string
   /** A reference the key would clear, so the row stays and loses the id. */
@@ -286,16 +287,31 @@ type Key = {
 const missingParent = (column: string, parent: string) =>
   `${column} IS NOT NULL AND ${column} NOT IN (SELECT id FROM ${parent})`
 
-const filedSubject = (table: string): Key => ({
-  table,
-  parents: ['subjects'],
-  // The key clears this one, so an old row keeps its work and loses the id.
-  unfiles: { column: 'subject_id', parent: 'subjects' },
-})
+/**
+ * Rows that name a subject. The student's own work loses the id and stays; an
+ * exchange that is about the subject goes with it, as a tick does.
+ */
+const filedSubject = (
+  table: string,
+  on: 'CASCADE' | 'SET NULL' = 'SET NULL',
+): Key =>
+  on === 'CASCADE'
+    ? {
+        table,
+        keys: [{ parent: 'subjects', on }],
+        // The key refuses an id that is gone, so an old row is not copied.
+        purge: missingParent('subject_id', 'subjects'),
+      }
+    : {
+        table,
+        keys: [{ parent: 'subjects', on }],
+        // The key clears this one, so a row keeps its work and loses the id.
+        unfiles: { column: 'subject_id', parent: 'subjects' },
+      }
 
 const filedNote = (table: string): Key => ({
   table,
-  parents: ['study_notes'],
+  keys: [{ parent: 'study_notes', on: 'CASCADE' }],
   // The key deletes these with their deck, so only the ones with a deck stay.
   purge: missingParent('note_id', 'study_notes'),
 })
@@ -309,16 +325,19 @@ const KEYS: Key[] = [
   filedSubject('tasks'),
   filedSubject('study_notes'),
   filedSubject('sources'),
-  filedSubject('library_messages'),
+  filedSubject('library_messages', 'CASCADE'),
   {
     table: 'syllabus_progress',
-    parents: ['subjects'],
+    keys: [{ parent: 'subjects', on: 'CASCADE' }],
     purge: 'subject_id NOT IN (SELECT id FROM subjects)',
   },
   // The timer's row goes with its block, and keeps no subject of its own.
   {
     table: 'study_sessions',
-    parents: ['entries', 'subjects'],
+    keys: [
+      { parent: 'entries', on: 'CASCADE' },
+      { parent: 'subjects', on: 'SET NULL' },
+    ],
     // Minutes with no block to point at are dropped; a subject that is gone
     // only unfiles them.
     purge: missingParent('entry_id', 'entries'),
@@ -348,9 +367,12 @@ async function keyTables(db: SqlDatabase): Promise<void> {
   for (const key of KEYS) {
     const keys = await db
       .prepare(`PRAGMA foreign_key_list('${key.table}')`)
-      .all<{ table: string }>()
-    const held = new Set(keys.results.map((row) => row.table))
-    if (!key.parents.every((parent) => held.has(parent))) pending.push(key)
+      .all<{ table: string; on_delete: string }>()
+    // A key onto the right table that clears where it should delete counts as
+    // missing too, so a shipped file picks up the change.
+    const held = new Map(keys.results.map((row) => [row.table, row.on_delete]))
+    if (!key.keys.every((want) => held.get(want.parent) === want.on))
+      pending.push(key)
   }
   if (pending.length === 0) return
 

@@ -3,6 +3,7 @@ import { addDays } from '../src/client/dates'
 import { studiedSeconds, studyTotals } from '../src/client/session'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
+import { scopedOwner } from '../src/server/db'
 import type { Entry, StudySession } from '../src/shared/types'
 import { localToday } from '../src/shared/today'
 
@@ -435,6 +436,116 @@ test('deleting a subject clears it from the minutes timed against its blocks', a
     sessions: StudySession[]
   }
   expect(data.sessions).toMatchObject([{ entryId: timed, subjectId: null }])
+})
+
+/** Every column of every table in the file, so a new table is covered too. */
+const allColumns = async (db: ReturnType<typeof openDatabase>) => {
+  const tables = (
+    await db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all<{ name: string }>()
+  ).results
+  const columns: string[] = []
+  for (const { name } of tables) {
+    const info = await db
+      .prepare(`PRAGMA table_info("${name}")`)
+      .all<{ name: string }>()
+    for (const column of info.results) columns.push(`${name}.${column.name}`)
+  }
+  return columns
+}
+
+/** The columns holding this exact value, read from the file itself. */
+const columnsHolding = async (
+  db: ReturnType<typeof openDatabase>,
+  value: string,
+) => {
+  const holding: string[] = []
+  for (const column of await allColumns(db)) {
+    const [table, name] = column.split('.') as [string, string]
+    const row = await db
+      .prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE "${name}" = ?`)
+      .bind(value)
+      .first<{ n: number }>()
+    if (row?.n) holding.push(column)
+  }
+  return holding.sort()
+}
+
+test('deleting a subject leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  const owner = scopedOwner(data.notebookId)
+  const today = localToday()
+
+  const made = await call(app, '/api/subjects', 'POST', {
+    name: 'Science',
+    color: '#3f6b52',
+    teacher: '',
+    examDate: addDays(today, 30),
+  })
+  const subjectId = (await made.json()).subject.id as string
+
+  // One row in every place that can name a subject: a block and the minutes
+  // timed against it, a task, a note, material, a tick and a library exchange.
+  const created = await call(app, '/api/entries', 'POST', {
+    subjectId,
+    title: 'Revision',
+    kind: 'study',
+    plan: 'intensive',
+    date: today,
+    startMin: 1080,
+    endMin: 1140,
+  })
+  const entryId = (await created.json()).entry.id as string
+  await call(app, '/api/study-sessions', 'POST', { date: today, entryId, minutes: 20 })
+  await call(app, '/api/tasks', 'POST', {
+    subjectId,
+    title: 'Problem set',
+    priority: 'normal',
+  })
+  await call(app, '/api/notes', 'POST', { subjectId, title: 'Note', body: 'Body' })
+  await call(app, '/api/sources', 'POST', {
+    subjectId,
+    title: 'Chapter',
+    origin: 'Pasted',
+    body: 'Some material.',
+  })
+  await call(app, '/api/syllabus', 'POST', { subjectId, chapter: 'Light', done: true })
+  // The library conversation has no route without a provider, so the row an
+  // answer would leave is written straight into the file.
+  await db
+    .prepare(
+      "INSERT INTO library_messages (id, owner_sub, subject_id, role, body, citations, created_at) VALUES (?, ?, ?, 'student', 'Question', '[]', ?)",
+    )
+    .bind(crypto.randomUUID(), owner, subjectId, Date.now())
+    .run()
+
+  // The rows really do name the subject, so the check below cannot pass on an
+  // empty file. (day_logs and citations hold snapshots, not columns, so they
+  // are not part of this scan.)
+  const named = [
+    'entries.subject_id',
+    'library_messages.subject_id',
+    'sources.subject_id',
+    'study_notes.subject_id',
+    'study_sessions.subject_id',
+    'syllabus_progress.subject_id',
+    'tasks.subject_id',
+  ]
+  const before = await columnsHolding(db, subjectId)
+  for (const column of named) expect(before).toContain(column)
+
+  expect((await call(app, `/api/subjects/${subjectId}`, 'DELETE')).status).toBe(200)
+
+  // A table added later that names a subject and forgets the cleanup fails
+  // here, rather than leaving an id nothing can resolve.
+  expect(await columnsHolding(db, subjectId)).toEqual([])
 })
 
 test('the file carries the key that takes a block’s minutes with it', async () => {

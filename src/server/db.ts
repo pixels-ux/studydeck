@@ -20,6 +20,22 @@ import type {
 } from '../shared/types'
 import type { SqlDatabase } from './sql'
 
+/**
+ * The timer's rows: one per block per evening, pointing at the block itself.
+ * The key is what stops a row outliving its block, on every path that removes
+ * blocks rather than only on the ones that remember to clean up.
+ */
+const sessionTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
+    owner_sub TEXT NOT NULL,
+    date TEXT NOT NULL,
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    subject_id TEXT,
+    planned_min INTEGER NOT NULL,
+    studied_min INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_sub, date, entry_id)
+  )`
+
 const schema = [
   `CREATE TABLE IF NOT EXISTS subjects (
     id TEXT PRIMARY KEY,
@@ -132,16 +148,7 @@ const schema = [
   )`,
   // What the session timer actually ran, so a planned evening can be read
   // against the one that happened. One row per block per evening.
-  `CREATE TABLE IF NOT EXISTS study_sessions (
-    owner_sub TEXT NOT NULL,
-    date TEXT NOT NULL,
-    entry_id TEXT NOT NULL,
-    subject_id TEXT,
-    planned_min INTEGER NOT NULL,
-    studied_min INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (owner_sub, date, entry_id)
-  )`,
+  sessionTable('study_sessions'),
   `CREATE TABLE IF NOT EXISTS card_reviews (
     owner_sub TEXT NOT NULL,
     note_id TEXT NOT NULL,
@@ -254,12 +261,38 @@ export async function migrate(db: SqlDatabase): Promise<void> {
   await db.batch(statements)
 }
 
+/**
+ * A file written before the session key existed holds a study_sessions table
+ * SQLite cannot add a foreign key to, so it is rebuilt once. Rows whose block
+ * is already gone are dropped instead of copied: the new key would refuse
+ * them, and nothing could read them anyway.
+ */
+async function keyStudySessions(db: SqlDatabase): Promise<void> {
+  const keys = await db.prepare("PRAGMA foreign_key_list('study_sessions')").all()
+  if (keys.results.length > 0) return
+  const staged = 'study_sessions_keyed'
+  await db.batch([
+    db.prepare(
+      'DELETE FROM study_sessions WHERE entry_id NOT IN (SELECT id FROM entries)',
+    ),
+    db.prepare(`DROP TABLE IF EXISTS ${staged}`),
+    db.prepare(sessionTable(staged)),
+    db.prepare(
+      `INSERT INTO ${staged} (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at)
+       SELECT owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at FROM study_sessions`,
+    ),
+    db.prepare('DROP TABLE study_sessions'),
+    db.prepare(`ALTER TABLE ${staged} RENAME TO study_sessions`),
+  ])
+}
+
 const ready = new WeakMap<SqlDatabase, Promise<void>>()
 export function ensureSchema(db: SqlDatabase): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
     pending = db
       .batch(schema.map((sql) => db.prepare(sql)))
+      .then(() => keyStudySessions(db))
       .then(() => migrate(db))
       .catch((error) => {
         ready.delete(db)

@@ -413,3 +413,104 @@ test('no block-removing path leaves minutes timed against a block that is gone',
   expect(await orphans()).toEqual([])
   expect(await timedBlocks(db)).toEqual([])
 })
+
+test('the file carries the key that takes a block’s minutes with it', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+
+  const keys = (
+    await db
+      .prepare("PRAGMA foreign_key_list('study_sessions')")
+      .all<{ table: string; from: string; to: string; on_delete: string }>()
+  ).results
+  expect(
+    keys.map((key) => ({
+      table: key.table,
+      from: key.from,
+      to: key.to,
+      onDelete: key.on_delete,
+    })),
+  ).toEqual([{ table: 'entries', from: 'entry_id', to: 'id', onDelete: 'CASCADE' }])
+
+  // Declaring it is not the same as enforcing it: a row for a block that is
+  // not here cannot be written at all.
+  await expect(
+    db
+      .prepare(
+        `INSERT INTO study_sessions (owner_sub, date, entry_id, planned_min, studied_min, updated_at)
+         VALUES ('local', '2026-11-29', 'not-a-block', 60, 10, 0)`,
+      )
+      .run(),
+  ).rejects.toThrow('FOREIGN KEY')
+})
+
+test('a file written before the key is rebuilt on open, minus rows with no block', async () => {
+  const db = openDatabase(':memory:')
+  // The shape this app shipped before the key, holding one row whose block is
+  // gone and one whose block is still here.
+  await db.batch([
+    db.prepare(`CREATE TABLE entries (
+      id TEXT PRIMARY KEY,
+      owner_sub TEXT NOT NULL,
+      subject_id TEXT,
+      title TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL,
+      day INTEGER NOT NULL,
+      start_min INTEGER NOT NULL,
+      end_min INTEGER NOT NULL,
+      room TEXT NOT NULL DEFAULT '',
+      plan TEXT NOT NULL,
+      date TEXT NOT NULL DEFAULT ''
+    )`),
+    db.prepare(`CREATE TABLE study_sessions (
+      owner_sub TEXT NOT NULL,
+      date TEXT NOT NULL,
+      entry_id TEXT NOT NULL,
+      subject_id TEXT,
+      planned_min INTEGER NOT NULL,
+      studied_min INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (owner_sub, date, entry_id)
+    )`),
+    db.prepare(
+      "INSERT INTO entries (id, owner_sub, kind, day, start_min, end_min, plan, date) VALUES ('kept', 'local', 'study', 0, 1080, 1140, 'intensive', '2026-11-29')",
+    ),
+    db.prepare(
+      "INSERT INTO study_sessions (owner_sub, date, entry_id, planned_min, studied_min, updated_at) VALUES ('local', '2026-11-29', 'kept', 60, 20, 0)",
+    ),
+    db.prepare(
+      "INSERT INTO study_sessions (owner_sub, date, entry_id, planned_min, studied_min, updated_at) VALUES ('local', '2026-11-29', 'gone', 60, 15, 0)",
+    ),
+  ])
+
+  // Opening the app runs the schema and the one-time rebuild.
+  const app = createApp(db, {})
+  await call(app, '/api/data')
+
+  const keys = (
+    await db
+      .prepare("PRAGMA foreign_key_list('study_sessions')")
+      .all<{ table: string; on_delete: string }>()
+  ).results
+  expect(keys.map((key) => [key.table, key.on_delete])).toEqual([
+    ['entries', 'CASCADE'],
+  ])
+
+  // The row with nothing to point at did not survive the rebuild.
+  expect(
+    (
+      await db
+        .prepare('SELECT entry_id FROM study_sessions')
+        .all<{ entry_id: string }>()
+    ).results,
+  ).toEqual([{ entry_id: 'kept' }])
+
+  // And the rebuilt table is live: deleting the block takes its minutes.
+  expect((await call(app, '/api/entries/kept', 'DELETE')).status).toBe(200)
+  expect(
+    (
+      await db.prepare('SELECT COUNT(*) AS n FROM study_sessions').first<{ n: number }>()
+    )?.n,
+  ).toBe(0)
+})

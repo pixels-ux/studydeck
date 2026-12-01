@@ -1031,24 +1031,20 @@ export function createApp(
   )
 
   /**
-   * A write is allowed when the Host header names one of the addresses this
-   * server actually listens on, or the request carries Sec-Fetch-Site:
-   * same-origin. Setting Host is the browser's job, and a browser that points
-   * at this server sets Host to the hostname it reached — never a foreign
-   * name that resolved to 127.0.0.1. A DNS-rebound page resolves a foreign
-   * name to 127.0.0.1 and then sends a foreign Host, so it is refused even
-   * though it reaches the address we listen on. Sec-Fetch-Site: same-origin is
-   * the browser's own statement that the request came from this origin, so it
-   * is accepted as an alternative path for real browser traffic.
+   * A write is allowed only when the Host header names one of the addresses
+   * this server actually listens on AND the Origin header matches this
+   * request's origin. The Host allowlist blocks DNS rebinding (a rebound page
+   * sends a foreign Host), and the Origin check blocks CSRF (a foreign page
+   * posts here with a foreign Origin). Sec-Fetch-Site alone is not enough: a
+   * rebound page is same-origin by its own address, so the Host allowlist is
+   * still required even when it says same-origin.
    */
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     const requestHost = c.req.header('host') ?? new URL(c.req.url).host
-    const secFetchSite = c.req.header('sec-fetch-site')
     if (
       WRITE_METHODS.has(c.req.method) &&
-      !allowedHosts.has(hostName(requestHost)) &&
-      secFetchSite !== 'same-origin'
+      (!allowedHosts.has(hostName(requestHost)) || !sameOrigin(c.req.raw))
     )
       return c.json({ error: 'Cross-origin request refused.' }, 403)
     await ensureSchema(db)

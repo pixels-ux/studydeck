@@ -64,6 +64,16 @@ process.on('exit', () => releaseLock())
 const store = databasePath === ':memory:' ? null : fileBackups(databasePath)
 const app = createApp(openDatabase(databasePath), readAiEnv(), {
   backups: store ?? undefined,
+  // A write is only from localhost: the Host header is one of the addresses
+  // this server listens on, or the request carries Sec-Fetch-Site: same-origin
+  // (the browser sets that only from this origin). This blocks a DNS-rebound
+  // page, whose requests carry a Host that is not on the allowlist.
+  hostAllowlist: new Set<string>([
+    'localhost',
+    '127.0.0.1',
+    '::1',
+    host,
+  ]),
 })
 
 /**

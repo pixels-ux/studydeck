@@ -30,6 +30,12 @@ export function studydeckApi(
 
       const app = createApp(openDatabase(dataFile), readAiEnv(), {
         backups: dataFile === ':memory:' ? undefined : fileBackups(dataFile),
+        hostAllowlist: new Set<string>([
+          'localhost',
+          '127.0.0.1',
+          '::1',
+          process.env.HOST || '',
+        ]),
       })
       const backups = backupsFor(dataFile, app)
       void backups?.startup()

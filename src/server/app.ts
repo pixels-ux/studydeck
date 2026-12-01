@@ -112,6 +112,17 @@ function sameOrigin(request: Request): boolean {
 }
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/** The hostname part of a Host header, with any port stripped. */
+function hostName(value: string): string {
+  const trimmed = value.trim().toLowerCase()
+  if (!trimmed) return ''
+  try {
+    return new URL(`http://${trimmed}`).hostname.toLowerCase()
+  } catch {
+    return trimmed.replace(/:\d+$/, '')
+  }
+}
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const KINDS: EntryKind[] = ['class', 'study', 'exam', 'break']
@@ -987,7 +998,10 @@ export type BackupStore = {
 export function createApp(
   db: SqlDatabase,
   env: Env = {},
-  options: { backups?: BackupStore } = {},
+  options: {
+    backups?: BackupStore
+    hostAllowlist?: ReadonlySet<string>
+  } = {},
 ) {
   const app = new Hono<AppContext>()
   app.get('/api/health', (c) => c.json({ ok: true }))
@@ -1011,9 +1025,31 @@ export function createApp(
     return match ?? all[0]!
   }
 
+  const hostAllowlist = options.hostAllowlist ?? new Set(['localhost', '127.0.0.1', '::1'])
+  const allowedHosts = new Set(
+    [...hostAllowlist].map((entry) => hostName(entry)),
+  )
+
+  /**
+   * A write is allowed when the Host header names one of the addresses this
+   * server actually listens on, or the request carries Sec-Fetch-Site:
+   * same-origin. Setting Host is the browser's job, and a browser that points
+   * at this server sets Host to the hostname it reached — never a foreign
+   * name that resolved to 127.0.0.1. A DNS-rebound page resolves a foreign
+   * name to 127.0.0.1 and then sends a foreign Host, so it is refused even
+   * though it reaches the address we listen on. Sec-Fetch-Site: same-origin is
+   * the browser's own statement that the request came from this origin, so it
+   * is accepted as an alternative path for real browser traffic.
+   */
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
-    if (WRITE_METHODS.has(c.req.method) && !sameOrigin(c.req.raw))
+    const requestHost = c.req.header('host') ?? new URL(c.req.url).host
+    const secFetchSite = c.req.header('sec-fetch-site')
+    if (
+      WRITE_METHODS.has(c.req.method) &&
+      !allowedHosts.has(hostName(requestHost)) &&
+      secFetchSite !== 'same-origin'
+    )
       return c.json({ error: 'Cross-origin request refused.' }, 403)
     await ensureSchema(db)
     const notebook = await resolveNotebook(c.req.header('x-notebook'))

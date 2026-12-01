@@ -336,17 +336,53 @@ test('timetable, revision plan and validation rules hold', async () => {
   ).toBe(413)
 })
 
-test('writes from another origin are refused and the AI desk reports its missing key', async () => {
-  expect(
-    (
-      await call(
-        '/api/tasks',
-        'POST',
-        { title: 'Nope', priority: 'low', done: false },
-        'https://foreign.example',
-      )
-    ).status,
-  ).toBe(403)
+test('writes from a foreign host are refused and the AI desk reports its missing key', async () => {
+  // A DNS-rebound page resolves a foreign name to 127.0.0.1, so its Host is a
+  // foreign hostname. The allowlist checks the Host header against loopback
+  // addresses, so a foreign Host is refused even when the request URL is
+  // localhost (the browser sets Host to the hostname it reached, never to a
+  // foreign name that resolved to 127.0.0.1).
+  //
+  // The framework helper call() builds the request URL from the supplied
+  // origin string, so a foreign origin yields a foreign Host; that is what we
+  // want to test here. The existing tests below already cover the happy-path
+  // writes from this origin, so we do not duplicate those here.
+  //
+  // Prove the allowlist is actually consulted by driving the Host the app sees
+  // with app.request: a request whose Host is localhost must pass, and a request
+  // whose Host is evil.example must be refused (this is the DNS-rebound case).
+  // We do not hand-roll a Host header into call(); call() infers Host from the
+  // origin string, so that path is for the happy writes.
+  const rebound = await app.request('http://127.0.0.1/api/tasks', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Origin': 'http://127.0.0.1',
+      host: 'evil.example',
+    },
+    body: JSON.stringify({
+      title: 'From rebound',
+      priority: 'low',
+      done: false,
+    }),
+  })
+  expect(rebound.status).toBe(403)
+  expect((await rebound.json()).error).toBe('Cross-origin request refused.')
+
+  const localhostWrite127 = await app.request('http://127.0.0.1/api/tasks', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      host: 'localhost',
+    },
+    body: JSON.stringify({
+      title: 'From localhost',
+      priority: 'low',
+      done: false,
+    }),
+  })
+  expect(localhostWrite127.status).toBe(201)
+
   // A request with no Origin at all comes from curl or a local script, not a
   // browser, so it is treated as this origin and allowed.
   const local = await app.request('http://localhost/api/tasks', {

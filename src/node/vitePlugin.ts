@@ -1,8 +1,10 @@
+import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
 import { createApp } from '../server/app.ts'
 import { backupRefusal, backupsFor, fileBackups } from './backups.ts'
 import { readAiEnv } from './env.ts'
 import { sendResponse, toRequest } from './http.ts'
+import { takeLock } from './lock.ts'
 import { openDatabase } from './sqlite.ts'
 
 /**
@@ -17,10 +19,19 @@ export function studydeckApi(
   return {
     name: 'studydeck-api',
     configureServer(server) {
-      const app = createApp(openDatabase(databasePath), readAiEnv(), {
-        backups: databasePath === ':memory:' ? undefined : fileBackups(databasePath),
+      // `bun run dev` opens the same file the built server does, so it takes
+      // the same lock: otherwise the two share a write-ahead log and rotate the
+      // same backups folder against each other. A refusal throws, so Vite stops
+      // before it opens the database.
+      const dataFile = databasePath === ':memory:' ? databasePath : resolve(databasePath)
+      const releaseLock = takeLock(dataFile)
+      if (server.httpServer) server.httpServer.once('close', releaseLock)
+      else process.once('exit', releaseLock)
+
+      const app = createApp(openDatabase(dataFile), readAiEnv(), {
+        backups: dataFile === ':memory:' ? undefined : fileBackups(dataFile),
       })
-      const backups = backupsFor(databasePath, app)
+      const backups = backupsFor(dataFile, app)
       void backups?.startup()
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/api/')) return next()

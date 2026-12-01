@@ -2887,7 +2887,7 @@ export function createApp(
       return c.json({ student, reply, remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3000,7 +3000,7 @@ export function createApp(
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3160,7 +3160,7 @@ export function createApp(
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3448,7 +3448,7 @@ export function createApp(
       return c.json({ brief, remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3726,7 +3726,7 @@ export function createApp(
       return c.json({ answer: summary, remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3762,7 +3762,7 @@ export function createApp(
       return c.json({ answer, remaining: quota.remaining })
     } catch (error) {
       return c.json(
-        { error: error instanceof AiError ? error.message : AI_FAILED },
+        { error: AI_FAILED },
         502,
       )
     }
@@ -3774,8 +3774,9 @@ export function createApp(
       : c.text('Not found', 404),
   )
   app.onError((error, c) => {
-    // A local app has a terminal to read, so print what actually broke.
-    console.error('Request failed', error)
+    // A local app has a terminal to read, so note that a request failed without
+    // leaking its details.
+    console.error('Request failed')
     return c.json({ error: 'Something went wrong. Please try again.' }, 500)
   })
   // Revision sheet per subject

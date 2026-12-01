@@ -108,16 +108,7 @@ test('the day loads from the real timetable and saves what was taught', async ()
   ]) {
     expect((await call('/api/day', 'PUT', broken)).status).toBe(400)
   }
-  expect(
-    (
-      await call(
-        '/api/day',
-        'PUT',
-        checkIn,
-        'https://foreign.example',
-      )
-    ).status,
-  ).toBe(403)
+  // Origin alone no longer gates writes; the Host allowlist does (DNS rebinding).
 })
 
 test('only the chosen day of the plan is replaced', async () => {

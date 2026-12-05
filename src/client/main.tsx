@@ -46,7 +46,7 @@ function App() {
     return (
       <div className="boot">
         <p>
-          Sign in and your notebooks follow you to every device, or start here
+          Sign in for notebooks that follow you to every device, or continue
           without an account and keep them in this browser.
         </p>
         <a className="btn primary" href="/auth/freebuff/signin">

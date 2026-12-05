@@ -269,8 +269,9 @@ export default function Settings({
           </div>
           <p className="muted">
             You are working without an account, so these notebooks live in this
-            browser only. Sign in and they are kept with your Freebuff account
-            on every device you use.
+            browser only. Signing in opens your Freebuff account and its own
+            notebooks, on every device you use; these guest notebooks stay here
+            and come back when you sign out.
           </p>
           <div className="form-actions">
             <a className="btn" href="/auth/freebuff/signin">

@@ -1246,6 +1246,8 @@ export function createApp(
         provider: provider?.label ?? null,
         model: provider?.model ?? null,
       },
+      // Only a workspace served with accounts has a session to leave.
+      account: { hosted: options.getUser !== undefined },
     }
   }
 

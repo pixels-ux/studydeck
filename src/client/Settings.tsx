@@ -260,6 +260,27 @@ export default function Settings({
           </button>
         </div>
       </section>
+
+      {data.account.hosted ? (
+        <section className="card">
+          <div className="card-head">
+            <h3>Account</h3>
+            <span className="count">Signed in with Freebuff</span>
+          </div>
+          <p className="muted">
+            Your notebooks are kept on your Freebuff account, so signing in on
+            another device opens the same ones. Signing out leaves them here,
+            waiting for the next sign-in.
+          </p>
+          {/* The auth route only accepts a form post, never a plain link. */}
+          <form method="post" action="/auth/freebuff/signout">
+            <input type="hidden" name="returnTo" value="/" />
+            <button type="submit" className="btn ghost">
+              Sign out
+            </button>
+          </form>
+        </section>
+      ) : null}
     </div>
   )
 }

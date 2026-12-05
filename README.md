@@ -34,6 +34,46 @@ bun run build     # client into dist/client, server into dist/server
 bun start         # http://localhost:3000
 ```
 
+## Host it
+
+The two commands above serve the app on one computer. The same app can instead
+run as a Cloudflare Worker with Freebuff accounts, so a student's notebooks
+follow them from device to device. Hosting is optional: nothing in the local
+run touches it.
+
+- `src/node/worker.ts` wraps the Hono app in `@freebuff/auth` and serves the
+  built client from `env.ASSETS`. The owner of every request is the signed-in
+  `sub`, so two accounts behind one Worker never share a notebook.
+- `vite.worker.config.ts` builds that entrypoint into `dist/worker/worker.js`,
+  which still names its dependencies (`hono`, `mammoth`, `unpdf`,
+  `@freebuff/auth`). Cloudflare refuses a module that does, so
+  `deploy-worker.sh` runs Wrangler over it, and Wrangler inlines them into one
+  self-contained file: `dist/deploy/worker.js`.
+
+```sh
+./deploy-worker.sh   # client into dist/client, worker into dist/deploy
+```
+
+The Worker needs three bindings, and `wrangler.worker.jsonc` names them for a
+local `wrangler dev`:
+
+| Binding | What it is |
+| --- | --- |
+| `DB` | The D1 database the notebooks live in |
+| `ASSETS` | The built client in `dist/client`, with the SPA fallback |
+| `APP_ORIGIN` | The site's own origin: OIDC callbacks and writes are held to it |
+
+To redeploy after a change, run `./deploy-worker.sh` and then deploy the
+manifest in `sites-deploy.json` (entrypoint `worker.js`, modules from
+`dist/deploy`, assets from `dist/client`) to the site's preview environment.
+`FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER` and `APP_ORIGIN` are public and the
+host injects them; there is no client secret. Upload nothing from
+`dist/worker` — that file is not bundled.
+
+A local run is unchanged by all of this: with no account in front of it the
+owner is `local`, the data file is the same single SQLite file, and Settings
+offers no sign-out.
+
 ## What it does
 
 - **Class setup** — your class, subjects and colours, your school timetable

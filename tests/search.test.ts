@@ -90,6 +90,7 @@ function workspace(overrides: Partial<WorkspaceData> = {}): WorkspaceData {
       setupAt: 0,
     },
     ai: { enabled: false, remaining: 0, limit: 40, provider: null, model: null },
+    account: { hosted: false },
     ...overrides,
   }
 }

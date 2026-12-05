@@ -34,6 +34,17 @@ const dataFor = async (sub: string): Promise<WorkspaceData> =>
   (await (await call(sub, '/api/data')).json()) as WorkspaceData
 
 describe('two signed-in users', () => {
+  test('are told the workspace is on an account, locals are not', async () => {
+    expect((await dataFor('user-alice')).account).toEqual({ hosted: true })
+
+    const local = createApp(openDatabase(':memory:'), {})
+    const answer = await local.request('http://localhost/api/data', {
+      headers: { Origin: 'http://localhost' },
+    })
+    const data = (await answer.json()) as WorkspaceData
+    expect(data.account).toEqual({ hosted: false })
+  })
+
   test('never see each other’s notebook', async () => {
     const aliceFirst = await dataFor('user-alice')
     const bobFirst = await dataFor('user-bob')

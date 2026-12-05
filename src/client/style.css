@@ -4485,3 +4485,37 @@ a.btn {
 [data-theme='dark'] .day-date-month {
   color: rgba(255, 255, 255, 0.7);
 }
+
+/* ---- Task rows on a phone ----
+   The title, priority pill, Edit and Delete all sat on one line, so at phone
+   width the pills took the space and the title and its meta broke into a stack
+   of three-word lines. The words keep the line; the actions drop beneath them. */
+@media (max-width: 720px) {
+  .task-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  /* Room for the checkbox, its gap and a hair of slack, so the title keeps
+     the checkbox beside it instead of dropping under it. */
+  .task-row .task-main {
+    flex: 1 1 calc(100% - 44px);
+    min-width: 0;
+  }
+
+  .task-row .prio {
+    margin-left: auto;
+  }
+}
+
+/* ---- Small dark-theme corrections ----
+   A done title is struck through and muted; muted on a dark card is thinner
+   than the same grey on paper, so it lifts to ink-soft. The subject dot is a
+   fixed subject colour, which needs a light ring to stay visible. */
+[data-theme='dark'] .task-title.done {
+  color: var(--ink-soft);
+}
+
+[data-theme='dark'] .dot {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.18);
+}

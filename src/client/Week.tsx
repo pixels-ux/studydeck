@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import type { PlannerItem } from '../shared/types'
-import { addDays, DAY_SHORT, dayIndexOf, fmtDate, todayISO, weekStartOf } from './dates'
+import {
+  addDays,
+  DAY_SHORT,
+  dayIndexOf,
+  fmtDate,
+  fromISO,
+  todayISO,
+  weekStartOf,
+} from './dates'
 import { useWorkspace } from './workspace'
 
 /**
@@ -17,9 +25,11 @@ export default function Week() {
   const [error, setError] = useState('')
 
   const dates = Array.from({ length: 7 }, (_, index) => addDays(start, index))
-  const open = data.planner.filter((item) => !item.done).length
   const itemsOn = (date: string) =>
     data.planner.filter((item) => item.date === date)
+  const thisWeek = data.planner.filter((item) => dates.includes(item.date))
+  const doneThisWeek = thisWeek.filter((item) => item.done).length
+  const openThisWeek = thisWeek.length - doneThisWeek
 
   async function add(date: string) {
     const title = (drafts[date] ?? '').trim()
@@ -61,11 +71,28 @@ export default function Week() {
 
   return (
     <div className="stack">
-      <div className="week-toolbar">
+      <section className="week-head">
+        <div className="week-head-copy">
+          <p className="eyebrow">Your own week · not school work</p>
+          <h2>
+            {fmtDate(dates[0]!)} – {fmtDate(dates[6]!)}
+          </h2>
+          <div className="week-stats">
+            <span className="week-stat">
+              <strong>{thisWeek.length}</strong> planned
+            </span>
+            <span className="week-stat is-done">
+              <strong>{doneThisWeek}</strong> done
+            </span>
+            <span className="week-stat">
+              <strong>{openThisWeek}</strong> open
+            </span>
+          </div>
+        </div>
         <div className="week-nav">
           <button
             type="button"
-            className="btn ghost small"
+            className="week-chip"
             aria-label="Previous week"
             onClick={() => setStart(addDays(start, -7))}
           >
@@ -73,24 +100,21 @@ export default function Week() {
           </button>
           <button
             type="button"
-            className="btn ghost small"
+            className="week-chip"
             onClick={() => setStart(weekStartOf(today))}
           >
             This week
           </button>
           <button
             type="button"
-            className="btn ghost small"
+            className="week-chip"
             aria-label="Next week"
             onClick={() => setStart(addDays(start, 7))}
           >
             →
           </button>
         </div>
-        <span className="week-label">
-          {fmtDate(dates[0]!)} – {fmtDate(dates[6]!)} · {open} open
-        </span>
-      </div>
+      </section>
 
       {error ? <p className="error small">{error}</p> : null}
 
@@ -98,24 +122,43 @@ export default function Week() {
         {dates.map((date) => {
           const items = itemsOn(date)
           const isToday = date === today
+          const isPast = date < today
           const done = items.filter((item) => item.done).length
+          const percent = items.length ? Math.round((done / items.length) * 100) : 0
+          const column = [
+            'planner-day',
+            isToday ? 'is-today' : '',
+            isPast ? 'is-past' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
           return (
-            <section
-              key={date}
-              className={isToday ? 'planner-day is-today' : 'planner-day'}
-            >
+            <section key={date} className={column}>
               <header className="planner-day-head">
                 <span className="planner-day-name">
                   {DAY_SHORT[dayIndexOf(date)]}
                 </span>
-                <span className="planner-day-date">{fmtDate(date)}</span>
                 {isToday ? <span className="planner-tag">Today</span> : null}
               </header>
-              {items.length > 0 ? (
-                <p className="planner-day-count">
-                  {done} of {items.length} done
-                </p>
-              ) : null}
+              <div className="planner-day-date">
+                <strong>{fromISO(date).getDate()}</strong>
+                <span>
+                  {fromISO(date).toLocaleString(undefined, { month: 'short' })}
+                </span>
+              </div>
+              <div className="planner-progress" aria-hidden="true">
+                <span
+                  className="planner-progress-fill"
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+              <p className="planner-day-count">
+                {items.length === 0
+                  ? 'Nothing planned'
+                  : done === items.length
+                    ? 'All done'
+                    : `${done} of ${items.length} done`}
+              </p>
               <ul className="planner-items">
                 {items.map((item) => (
                   <li
@@ -161,7 +204,7 @@ export default function Week() {
                 />
                 <button
                   type="submit"
-                  className="btn ghost small"
+                  className="planner-add-btn"
                   disabled={busy || !(drafts[date] ?? '').trim()}
                   aria-label={`Add to ${fmtDate(date)}`}
                 >

@@ -430,8 +430,13 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
             aria-label="Add a plan for today"
             onChange={(event) => setPlanTitle(event.target.value)}
           />
-          <button type="submit" className="btn primary small" disabled={!planTitle.trim()}>
-            Add
+          <button
+            type="submit"
+            className="planner-add-btn"
+            aria-label="Add a plan for today"
+            disabled={!planTitle.trim()}
+          >
+            +
           </button>
         </form>
       </section>

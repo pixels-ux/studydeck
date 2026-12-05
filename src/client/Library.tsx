@@ -19,6 +19,8 @@ type AskResult = {
 }
 
 const MAX_CHARS = 20_000
+/** Said on each AI-made action that is disabled for want of a key. */
+const AI_NEEDED = 'Needs an AI key — add one in Settings.'
 const emptyDraft: SourceInput = {
   subjectId: null,
   title: '',
@@ -59,7 +61,7 @@ export default function Library({
   focus,
   onFocused,
 }: {
-  onNavigate?: (tab: 'notes') => void
+  onNavigate?: (tab: 'notes' | 'settings') => void
   focus?: string | null
   onFocused?: () => void
 }) {
@@ -415,6 +417,10 @@ export default function Library({
                 <button
                   className="btn ghost small"
                   disabled={!data.ai.enabled || Boolean(working)}
+                  title={data.ai.enabled ? undefined : AI_NEEDED}
+                  aria-describedby={
+                    data.ai.enabled ? undefined : 'library-ai-needed'
+                  }
                   onClick={() => void transformSubject('flashcards')}
                 >
                   {working === `subject:${scope}:flashcards`
@@ -424,6 +430,10 @@ export default function Library({
                 <button
                   className="btn ghost small"
                   disabled={!data.ai.enabled || Boolean(working)}
+                  title={data.ai.enabled ? undefined : AI_NEEDED}
+                  aria-describedby={
+                    data.ai.enabled ? undefined : 'library-ai-needed'
+                  }
                   onClick={() => void transformSubject('slides')}
                 >
                   {working === `subject:${scope}:slides`
@@ -432,6 +442,25 @@ export default function Library({
                 </button>
               </div>
             </div>
+          ) : null}
+
+          {!data.ai.enabled ? (
+            <p className="ai-needed" id="library-ai-needed">
+              <span>
+                Summarise, practice questions, flashcards and slides are made by
+                the AI study desk, which needs a key. Adding, searching and
+                reading material works without one.
+              </span>
+              {onNavigate ? (
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() => onNavigate('settings')}
+                >
+                  Add a key in Settings
+                </button>
+              ) : null}
+            </p>
           ) : null}
 
           {adding ? (
@@ -604,6 +633,10 @@ export default function Library({
                     <button
                       className="btn ghost small"
                       disabled={!data.ai.enabled || Boolean(working)}
+                      title={data.ai.enabled ? undefined : AI_NEEDED}
+                      aria-describedby={
+                        data.ai.enabled ? undefined : 'library-ai-needed'
+                      }
                       onClick={() => void transform(source, 'summary')}
                     >
                       {working === `${source.id}:summary`
@@ -613,6 +646,10 @@ export default function Library({
                     <button
                       className="btn ghost small"
                       disabled={!data.ai.enabled || Boolean(working)}
+                      title={data.ai.enabled ? undefined : AI_NEEDED}
+                      aria-describedby={
+                        data.ai.enabled ? undefined : 'library-ai-needed'
+                      }
                       onClick={() => void transform(source, 'questions')}
                     >
                       {working === `${source.id}:questions`
@@ -622,6 +659,10 @@ export default function Library({
                     <button
                       className="btn ghost small"
                       disabled={!data.ai.enabled || Boolean(working)}
+                      title={data.ai.enabled ? undefined : AI_NEEDED}
+                      aria-describedby={
+                        data.ai.enabled ? undefined : 'library-ai-needed'
+                      }
                       onClick={() => void transform(source, 'flashcards')}
                     >
                       {working === `${source.id}:flashcards`
@@ -631,6 +672,10 @@ export default function Library({
                     <button
                       className="btn ghost small"
                       disabled={!data.ai.enabled || Boolean(working)}
+                      title={data.ai.enabled ? undefined : AI_NEEDED}
+                      aria-describedby={
+                        data.ai.enabled ? undefined : 'library-ai-needed'
+                      }
                       onClick={() => void transform(source, 'slides')}
                     >
                       {working === `${source.id}:slides` ? 'Making slides…' : 'Slides'}
@@ -676,8 +721,8 @@ export default function Library({
 
           {!data.ai.enabled ? (
             <p className="muted">
-              Connect a key in the AI study desk tab and questions start working.
-              Adding, searching and reading material works without one.
+              Connect a key in Settings and questions start working. Adding,
+              searching and reading material works without one.
             </p>
           ) : null}
 

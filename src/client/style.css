@@ -24,6 +24,8 @@
   /* Subject and status colours. */
   --amber: #98601d;
   --amber-soft: #f0e2cb;
+  /* Darker amber for text that sits on the amber fill. */
+  --amber-ink: #7b4a10;
   --rose: #a8493a;
   --rose-line: #e4cec7;
   --rose-soft: #f6e3dd;
@@ -57,7 +59,7 @@
   --scroll-thumb: rgba(65, 79, 72, 0.3);
   --on-dark: #f4f1e5;
   --on-dark-soft: #e2e7da;
-  --on-dark-muted: #9fb3a3;
+  --on-dark-muted: #b3c5b7;
   --on-dark-amber: #d9a25f;
 
   --display: ui-serif, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua',
@@ -99,6 +101,7 @@
 
   --amber: #e0b073;
   --amber-soft: #2f2618;
+  --amber-ink: #e0b073;
   --rose: #eaa99b;
   --rose-line: #55342e;
   --rose-soft: #2f1e1a;
@@ -3090,7 +3093,7 @@ a.btn {
 
 .health-chip.is-watch {
   background: var(--amber-soft);
-  color: var(--amber);
+  color: var(--amber-ink);
 }
 
 .health-chip.is-steady {
@@ -4518,4 +4521,29 @@ a.btn {
 
 [data-theme='dark'] .dot {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.18);
+}
+
+/* Why a Library action is greyed out, and the way to fix it. */
+.ai-needed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ai-needed span {
+  flex: 1 1 240px;
+}
+
+.ai-needed .btn {
+  flex: 0 0 auto;
 }

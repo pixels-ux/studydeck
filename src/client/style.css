@@ -4461,3 +4461,24 @@ a.btn {
 [data-theme='dark'] .planner-remove {
   opacity: 0.6;
 }
+
+/* ---- Today in the dark theme ----
+   The timeline's subject dots are fixed subject colours, which are deep enough
+   to sink into the dark card; a light halo keeps them legible without changing
+   the colour the student picked. The date tile's labels were mixed for the
+   darker light-theme green. */
+[data-theme='dark'] .day-timeline::before {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme='dark'] .timeline-dot {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 3px rgba(255, 255, 255, 0.16);
+}
+
+[data-theme='dark'] .day-date-weekday {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+[data-theme='dark'] .day-date-month {
+  color: rgba(255, 255, 255, 0.7);
+}

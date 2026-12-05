@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { WorkspaceData } from '../shared/types'
-import { api, rememberNotebook } from './api'
+import { api, ApiError, rememberNotebook } from './api'
 import Shell from './Shell'
 import { WorkspaceProvider } from './workspace'
 import { applyTheme, rememberTheme, themeChoice } from './theme'
@@ -15,6 +15,8 @@ rememberTheme(themeChoice())
 function App() {
   const [data, setData] = useState<WorkspaceData | null>(null)
   const [error, setError] = useState('')
+  // The hosted app keeps the notebooks on the signed-in account.
+  const [signedOut, setSignedOut] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -26,16 +28,29 @@ function App() {
         setData(workspace)
       })
       .catch((e) => {
-        if (live)
-          setError(
-            e instanceof Error ? e.message : 'Could not open your workspace.',
-          )
+        if (!live) return
+        if (e instanceof ApiError && e.status === 401) {
+          setSignedOut(true)
+          return
+        }
+        setError(
+          e instanceof Error ? e.message : 'Could not open your workspace.',
+        )
       })
     return () => {
       live = false
     }
   }, [])
 
+  if (signedOut)
+    return (
+      <div className="boot">
+        <p>Studydeck keeps your notebooks on your Freebuff account.</p>
+        <a className="btn primary" href="/auth/freebuff/signin">
+          Sign in with Freebuff
+        </a>
+      </div>
+    )
   if (error) return <div className="boot">{error}</div>
   if (!data) return <div className="boot">Opening your workspace…</div>
   return (

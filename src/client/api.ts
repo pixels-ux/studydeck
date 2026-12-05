@@ -1,5 +1,16 @@
 export type ApiInit = { method?: string; body?: unknown }
 
+/** A refused request, carrying the status the server answered with. */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
 const STORE_KEY = 'studydeck:notebook'
 
 /** The notebook every request speaks for; the server falls back if unknown. */
@@ -38,7 +49,7 @@ export async function api<T>(path: string, init?: ApiInit): Promise<T> {
       payload && typeof payload === 'object' && 'error' in payload
         ? String((payload as { error: unknown }).error)
         : 'The request failed. Please try again.'
-    throw new Error(message)
+    throw new ApiError(message, response.status)
   }
   return payload as T
 }

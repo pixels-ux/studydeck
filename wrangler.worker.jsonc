@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config.schema.json",
+  "name": "studydeck-kd2a7v-preview",
+  "compatibility_date": "2026-11-27",
+  "main": "./dist/worker/worker.js",
+  "d1_databases": [{ "binding": "DB", "database_name": "studydeck" }],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist/client",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "vars": {
+    "APP_ORIGIN": "https://studydeck-kd2a7v-preview.freebuff.site",
+    "FREEBUFF_CLIENT_ID": "af86d87d-a1a8-4c93-bfef-21fb19304a79",
+    "FREEBUFF_ISSUER": "https://freebuff.com/oidc"
+  }
+}

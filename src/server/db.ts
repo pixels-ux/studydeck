@@ -212,8 +212,8 @@ const schema = [
 export const BASE_OWNER = 'local'
 
 /** Rows belong to one notebook, so every existing owner check scopes them. */
-export const scopedOwner = (notebookId: string): string =>
-  `${BASE_OWNER}:${notebookId}`
+export const scopedOwner = (notebookId: string, baseOwner = BASE_OWNER): string =>
+  `${baseOwner}:${notebookId}`
 
 /** Tables whose rows move with their notebook. Profile and AI settings stay. */
 export const NOTEBOOK_TABLES = [

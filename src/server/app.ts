@@ -70,7 +70,6 @@ import {
 } from './review.ts'
 import type { SqlDatabase, SqlStatement } from './sql'
 import {
-  BASE_OWNER,
   ensureSchema,
   mapAiAction,
   mapDayLog,
@@ -102,7 +101,7 @@ import {
 /** One person uses one copy of Studydeck, so there is a single workspace. */
 
 type AppContext = {
-  Variables: { db: SqlDatabase; owner: string; notebook: Notebook }
+  Variables: { db: SqlDatabase; owner: string; notebook: Notebook; baseOwner: string }
 }
 
 /** A write must come from this origin, so another tab cannot post behind us. */
@@ -1001,28 +1000,46 @@ export function createApp(
   options: {
     backups?: BackupStore
     hostAllowlist?: ReadonlySet<string>
+    baseOwner?: string
+    getUser?: (request: Request) => Promise<{ sub: string } | null> | { sub: string } | null
   } = {},
 ) {
+  // The local server has one owner; a hosted worker passes the signed-in sub
+  // per request, so nothing about the owner lives in this closure.
+  const fallbackBaseOwner = options.baseOwner ?? 'local'
+
   const app = new Hono<AppContext>()
   app.get('/api/health', (c) => c.json({ ok: true }))
   /** Every notebook on this computer, oldest first. */
-  async function notebooks(): Promise<Notebook[]> {
+  async function notebooks(baseOwner: string): Promise<Notebook[]> {
     const rows = await db
       .prepare(
         'SELECT id, name, created_at FROM notebooks WHERE owner_sub = ? ORDER BY created_at ASC',
       )
-      .bind(BASE_OWNER)
+      .bind(baseOwner)
       .all<NotebookRow>()
     return rows.results.map(mapNotebook)
   }
 
   /** The notebook the request asked for, or the first one that exists. */
   async function resolveNotebook(
+    baseOwner: string,
     requested: string | null | undefined,
   ): Promise<Notebook> {
-    const all = await notebooks()
+    let all = await notebooks(baseOwner)
     const match = requested ? all.find((item) => item.id === requested) : undefined
-    return match ?? all[0]!
+    if (match) return match
+    if (all.length > 0) return all[0]!
+    // First run for this user: create a default notebook.
+    const id = crypto.randomUUID()
+    await db
+      .prepare(
+        'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
+      )
+      .bind(id, baseOwner, 'My notebook', Date.now())
+      .run()
+    all = await notebooks(baseOwner)
+    return all[0]!
   }
 
   const hostAllowlist = options.hostAllowlist ?? new Set(['localhost', '127.0.0.1', '::1'])
@@ -1048,9 +1065,14 @@ export function createApp(
     )
       return c.json({ error: 'Cross-origin request refused.' }, 403)
     await ensureSchema(db)
-    const notebook = await resolveNotebook(c.req.header('x-notebook'))
+    // When auth is wired, baseOwner comes from the authenticated user's sub.
+    // For the local Node server (no auth), fall back to 'local'.
+    const user = await options.getUser?.(c.req.raw)
+    const baseOwner = user?.sub ?? fallbackBaseOwner
+    c.set('baseOwner', baseOwner)
+    const notebook = await resolveNotebook(baseOwner, c.req.header('x-notebook'))
     c.set('notebook', notebook)
-    c.set('owner', scopedOwner(notebook.id))
+    c.set('owner', `${baseOwner}:${notebook.id}`)
     await next()
   })
   const smallBody = bodyLimit({
@@ -1085,6 +1107,7 @@ export function createApp(
     env: Env,
     owner: string,
     notebook: Notebook,
+    baseOwner: string,
   ) {
     const [
       subjects,
@@ -1152,7 +1175,7 @@ export function createApp(
         .prepare(
           'SELECT class_level, school_days, school_start, school_end, period_length, study_hours, setup_at FROM profiles WHERE owner_sub = ?',
         )
-        .bind(BASE_OWNER)
+        .bind(baseOwner)
         .first<ProfileRow>(),
       // The last two months of check-ins, which the week in review reads.
       db
@@ -1186,10 +1209,10 @@ export function createApp(
         .bind(owner)
         .all<StudySessionRow>(),
     ])
-    const { provider } = await effectiveProvider(db, env, BASE_OWNER)
+    const { provider } = await effectiveProvider(db, env, baseOwner)
     const today = localToday()
     // The count is every notebook's, so a deck in another book still shows.
-    const books = await notebooks()
+    const books = await notebooks(baseOwner)
     const review = await reviewAcross(db, books, today, 0)
     const stats = await reviewStats(db, owner, today)
     return {
@@ -1218,7 +1241,7 @@ export function createApp(
       profile: profileRow ? mapProfile(profileRow) : null,
       ai: {
         enabled: Boolean(provider),
-        remaining: Math.max(0, AI_DAILY_LIMIT - (await usedAi(db, BASE_OWNER))),
+        remaining: Math.max(0, AI_DAILY_LIMIT - (await usedAi(db, baseOwner))),
         limit: AI_DAILY_LIMIT,
         provider: provider?.label ?? null,
         model: provider?.model ?? null,
@@ -1227,19 +1250,19 @@ export function createApp(
   }
 
   app.get('/api/data', async (c) =>
-    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'))),
+    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'))),
   )
 
   /** Every notebook on this computer, with the one being looked at. */
   app.get('/api/notebooks', async (c) =>
-    c.json({ notebooks: await notebooks(), current: c.get('notebook') }),
+    c.json({ notebooks: await notebooks(c.get('baseOwner')), current: c.get('notebook') }),
   )
 
   app.post('/api/notebooks', async (c) => {
     const body = await readBody(c.req.raw)
     const name = clean(body?.name, 60)
     if (!name) return c.json({ error: 'Give the notebook a name.' }, 400)
-    const all = await notebooks()
+    const all = await notebooks(c.get('baseOwner'))
     if (all.length >= 20)
       return c.json({ error: 'That is as many notebooks as Studydeck holds.' }, 400)
     const notebook = { id: crypto.randomUUID(), name, createdAt: Date.now() }
@@ -1247,9 +1270,9 @@ export function createApp(
       .prepare(
         'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
       )
-      .bind(notebook.id, BASE_OWNER, notebook.name, notebook.createdAt)
+      .bind(notebook.id, c.get('baseOwner'), notebook.name, notebook.createdAt)
       .run()
-    return c.json({ notebook, notebooks: await notebooks() })
+    return c.json({ notebook, notebooks: await notebooks(c.get('baseOwner')) })
   })
 
   app.patch('/api/notebooks/:id', async (c) => {
@@ -1262,41 +1285,41 @@ export function createApp(
       .prepare(
         'UPDATE notebooks SET name = ? WHERE id = ? AND owner_sub = ? RETURNING id, name, created_at',
       )
-      .bind(name, id, BASE_OWNER)
+      .bind(name, id, c.get('baseOwner'))
       .first<NotebookRow>()
     if (!row) return c.json({ error: 'Notebook not found.' }, 404)
-    return c.json({ notebook: mapNotebook(row), notebooks: await notebooks() })
+    return c.json({ notebook: mapNotebook(row), notebooks: await notebooks(c.get('baseOwner')) })
   })
 
   /** Removing a notebook removes its own rows and nothing else. */
   app.delete('/api/notebooks/:id', async (c) => {
     const id = identifier(c.req.param('id'))
-    const all = await notebooks()
+    const all = await notebooks(c.get('baseOwner'))
     if (!id || !all.some((item) => item.id === id))
       return c.json({ error: 'Notebook not found.' }, 404)
     if (all.length <= 1)
       return c.json({ error: 'Keep at least one notebook.' }, 400)
-    const owner = scopedOwner(id)
+    const owner = scopedOwner(id, c.get('baseOwner'))
     await db.batch([
       ...NOTEBOOK_TABLES.map((table) =>
         db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
       ),
       db
         .prepare('DELETE FROM notebooks WHERE id = ? AND owner_sub = ?')
-        .bind(id, BASE_OWNER),
+        .bind(id, c.get('baseOwner')),
     ])
-    return c.json({ notebooks: await notebooks() })
+    return c.json({ notebooks: await notebooks(c.get('baseOwner')) })
   })
 
   /** Every notebook the student owns, in one file they can keep. */
   app.get('/api/export', async (c) => {
-    const profile = await readProfile(db, BASE_OWNER)
-    const books = await notebooks()
+    const profile = await readProfile(db, c.get('baseOwner'))
+    const books = await notebooks(c.get('baseOwner'))
     const today = localToday()
     const parts = []
     for (const notebook of books) {
-      const owner = scopedOwner(notebook.id)
-      const data = await workspace(db, env, owner, notebook)
+      const owner = scopedOwner(notebook.id, c.get('baseOwner'))
+      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'))
       const days = await db
         .prepare(
           `SELECT ${dayLogColumns} FROM day_logs WHERE owner_sub = ? ORDER BY date ASC`,
@@ -1475,10 +1498,10 @@ export function createApp(
             .prepare(
               'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
             )
-            .bind(meta.id, BASE_OWNER, meta.name, meta.createdAt),
+            .bind(meta.id, c.get('baseOwner'), meta.name, meta.createdAt),
         )
       }
-      const merged = await planMerge(part.backup, scopedOwner(meta.id), true)
+      const merged = await planMerge(part.backup, scopedOwner(meta.id, c.get('baseOwner')), true)
       statements.push(...merged.statements)
       for (const key of Object.keys(added) as (keyof ImportCounts)[])
         added[key] += merged.added[key]
@@ -1488,13 +1511,13 @@ export function createApp(
     // never holds an AI key, so that stays as it is.
     if (parsed.profile) {
       statements.push(
-        db.prepare('DELETE FROM profiles WHERE owner_sub = ?').bind(BASE_OWNER),
+        db.prepare('DELETE FROM profiles WHERE owner_sub = ?').bind(c.get('baseOwner')),
         db
           .prepare(
             'INSERT INTO profiles (owner_sub, class_level, school_days, school_start, school_end, period_length, study_hours, setup_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            BASE_OWNER,
+            c.get('baseOwner'),
             parsed.profile.classLevel,
             parsed.profile.schoolDays.join(','),
             parsed.profile.schoolStart,
@@ -1511,11 +1534,11 @@ export function createApp(
     await db.batch(statements)
 
     // The notebook that was open may not be in the copy, so settle on one that is.
-    const current = await resolveNotebook(open.id)
+    const current = await resolveNotebook(c.get('baseOwner'), open.id)
     return c.json({
       added,
-      notebooks: await notebooks(),
-      workspace: await workspace(db, env, scopedOwner(current.id), current),
+      notebooks: await notebooks(c.get('baseOwner')),
+      workspace: await workspace(db, env, scopedOwner(current.id, c.get('baseOwner')), current, c.get('baseOwner')),
     })
   })
 
@@ -1953,7 +1976,7 @@ export function createApp(
     const parsed = parseBackup(body)
     if ('error' in parsed) return c.json({ error: parsed.error }, 400)
 
-    const all = await notebooks()
+    const all = await notebooks(c.get('baseOwner'))
     const plan: { notebook: Notebook; backup: Backup; create: boolean }[] = []
     for (const part of parsed.parts) {
       if (!part.notebook) {
@@ -1996,7 +2019,7 @@ export function createApp(
             )
             .bind(
               entry.notebook.id,
-              BASE_OWNER,
+              c.get('baseOwner'),
               entry.notebook.name,
               entry.notebook.createdAt,
             ),
@@ -2004,7 +2027,7 @@ export function createApp(
       }
       const merged = await planMerge(
         entry.backup,
-        scopedOwner(entry.notebook.id),
+        scopedOwner(entry.notebook.id, c.get('baseOwner')),
       )
       statements.push(...merged.statements)
       for (const key of Object.keys(added) as (keyof ImportCounts)[]) {
@@ -2014,14 +2037,14 @@ export function createApp(
     }
 
     // The class setup drives the whole timetable, so an existing one wins.
-    if (parsed.profile && !(await readProfile(db, BASE_OWNER))) {
+    if (parsed.profile && !(await readProfile(db, c.get('baseOwner')))) {
       statements.push(
         db
           .prepare(
             'INSERT INTO profiles (owner_sub, class_level, school_days, school_start, school_end, period_length, study_hours, setup_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            BASE_OWNER,
+            c.get('baseOwner'),
             parsed.profile.classLevel,
             parsed.profile.schoolDays.join(','),
             parsed.profile.schoolStart,
@@ -2042,8 +2065,8 @@ export function createApp(
     return c.json({
       added,
       skipped,
-      notebooks: await notebooks(),
-      workspace: await workspace(db, env, c.get('owner'), c.get('notebook')),
+      notebooks: await notebooks(c.get('baseOwner')),
+      workspace: await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner')),
     })
   })
 
@@ -2074,7 +2097,7 @@ export function createApp(
         db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
       ),
     )
-    return c.json(await workspace(db, env, owner, c.get('notebook')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner')))
   })
 
   /**
@@ -2226,7 +2249,7 @@ export function createApp(
       )
       .bind(
         // The class and school week are the student's, not the notebook's.
-        BASE_OWNER,
+        c.get('baseOwner'),
         classLevel,
         `${[...new Set(schoolDays)].sort((a, b) => a - b).join(',')}`,
         schoolStart,
@@ -2246,7 +2269,7 @@ export function createApp(
       await db.batch(statements.slice(index, index + 40))
     }
 
-    return c.json(await workspace(db, env, owner, c.get('notebook')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner')))
   })
 
   app.post('/api/subjects', async (c) => {
@@ -3506,8 +3529,8 @@ export function createApp(
     const practice = c.req.query('practice') === '1'
     const today = localToday()
     // Every notebook feeds the queue, so a due card in another book is not lost.
-    const books = await notebooks()
-    const owners = books.map((book) => scopedOwner(book.id))
+    const books = await notebooks(c.get('baseOwner'))
+    const owners = books.map((book) => scopedOwner(book.id, c.get('baseOwner')))
     if (practice) {
       // Practice ignores the due date: the point is to fix a card early.
       const missed = await reviewMistakes(db, books, today, PRACTICE_LIMIT)
@@ -3529,7 +3552,7 @@ export function createApp(
 
   /** The cards answered "Again" last time, across every notebook, worst first. */
   app.get('/api/review/mistakes', async (c) => {
-    const books = await notebooks()
+    const books = await notebooks(c.get('baseOwner'))
     const today = localToday()
     return c.json(await reviewMistakes(db, books, today, 100))
   })
@@ -3581,10 +3604,10 @@ export function createApp(
 
   /** Takes back the answer just given, so a wrong key is not permanent. */
   app.post('/api/review/undo', async (c) => {
-    const books = await notebooks()
+    const books = await notebooks(c.get('baseOwner'))
     const undone = await undoLastReviewAcross(
       db,
-      books.map((book) => scopedOwner(book.id)),
+      books.map((book) => scopedOwner(book.id, c.get('baseOwner'))),
       localToday(),
     )
     if (undone.ok) return c.json({ card: undone.card })
@@ -3610,7 +3633,7 @@ export function createApp(
   })
 
   app.get('/api/ai/settings', async (c) => {
-    const owner = BASE_OWNER
+    const owner = c.get('baseOwner')
     const stored = await readAiKey(db, owner)
     const { provider, source } = await effectiveProvider(db, env, owner)
     return c.json({
@@ -3651,7 +3674,7 @@ export function createApp(
     // Changing only the model keeps the key that service already has.
     let key = apiKey
     if (info.needsKey && !key) {
-      const stored = await readAiKey(db, BASE_OWNER)
+      const stored = await readAiKey(db, c.get('baseOwner'))
       if (stored && stored.provider === provider) key = stored.apiKey
     }
     // Keys are opaque tokens: printable, no spaces, and long enough to be real.
@@ -3678,7 +3701,7 @@ export function createApp(
         400,
       )
 
-    await saveAiKey(db, BASE_OWNER, {
+    await saveAiKey(db, c.get('baseOwner'), {
       provider,
       model,
       baseUrl,
@@ -3688,7 +3711,7 @@ export function createApp(
   })
 
   app.delete('/api/ai/settings', async (c) => {
-    await clearAiKey(db, BASE_OWNER)
+    await clearAiKey(db, c.get('baseOwner'))
     return c.json({ ok: true })
   })
 
@@ -3778,7 +3801,7 @@ export function createApp(
   // Revision sheet per subject
   app.get('/api/revision-sheet', async (c) => {
     // Subjects, syllabus, tasks and review cards are notebook-scoped; the
-    // class setup (profile) is per-computer, so it is read from BASE_OWNER.
+    // class setup (profile) is per-computer, so it is read from baseOwner.
     const owner = c.get('owner')
     const [subjects, syllabus, tasks, profileRow] = await Promise.all([
       db
@@ -3795,7 +3818,7 @@ export function createApp(
         .all<TaskRow>(),
       db
         .prepare('SELECT class_level, school_days, school_start, school_end, period_length, study_hours, setup_at FROM profiles WHERE owner_sub = ?')
-        .bind(BASE_OWNER)
+        .bind(c.get('baseOwner'))
         .first<ProfileRow>(),
     ])
     const classLevel = profileRow?.class_level ?? 10

@@ -7,7 +7,7 @@ import type {
   ReviewStats,
   ReviewSummary,
 } from '../shared/types.ts'
-import { BASE_OWNER, scopedOwner } from './db.ts'
+import { scopedOwner } from './db.ts'
 import type { SqlDatabase } from './sql.ts'
 
 /** A notebook a review queue can draw from. */
@@ -448,9 +448,8 @@ export type GradeResult =
 /** The notebook a row's owner belongs to, named as the screen should show it. */
 async function bookOf(db: SqlDatabase, owner: string): Promise<ReviewBook> {
   // Notebook rows are owned by the whole app, not by one book's scope.
-  const id = owner.startsWith(`${BASE_OWNER}:`)
-    ? owner.slice(BASE_OWNER.length + 1)
-    : ''
+  const colon = owner.indexOf(':')
+  const id = colon >= 0 ? owner.slice(colon + 1) : ''
   const row = await db
     .prepare('SELECT id, name FROM notebooks WHERE id = ?')
     .bind(id)

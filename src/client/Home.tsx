@@ -44,7 +44,8 @@ function taskInput(task: Task, done: boolean) {
 }
 
 export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void }) {
-  const { data, saveTask, savePlannerItem, revisionVersion } = useWorkspace()
+  const { data, saveTask, savePlannerItem, deletePlannerItem, revisionVersion } =
+    useWorkspace()
   const [planTitle, setPlanTitle] = useState('')
   const today = todayISO()
   const weekday = dayIndexOf(today)
@@ -404,6 +405,14 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
                   }
                 />
                 <span className="planner-item-title">{item.title}</span>
+                <button
+                  type="button"
+                  className="planner-remove"
+                  aria-label={`Remove ${item.title}`}
+                  onClick={() => void deletePlannerItem(item.id)}
+                >
+                  ×
+                </button>
               </li>
             ))}
           </ul>

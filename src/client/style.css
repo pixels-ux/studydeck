@@ -4401,3 +4401,63 @@ a.btn {
     min-height: 0;
   }
 }
+
+/* ---- The week planner in the dark theme ----
+   The light rules lean on --green (a deep pine) for fills and text. On the dark
+   card that colour is nearly the background, so the same elements switch to the
+   theme's light accent and take their ink from --btn-ink. */
+[data-theme='dark'] .week-stat.is-done {
+  border-color: var(--line-strong);
+  background: var(--green-soft);
+  color: var(--accent);
+}
+
+[data-theme='dark'] .week-stat.is-done strong {
+  color: var(--accent-strong);
+}
+
+[data-theme='dark'] .planner-progress {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme='dark'] .planner-progress-fill {
+  background: var(--accent);
+}
+
+[data-theme='dark'] .planner-day.is-today {
+  border-color: var(--accent);
+  box-shadow: 0 2px 18px rgba(147, 210, 171, 0.12);
+}
+
+[data-theme='dark'] .planner-tag {
+  background: var(--accent);
+  color: var(--btn-ink);
+}
+
+[data-theme='dark'] .planner-add input {
+  border-color: var(--line-strong);
+}
+
+[data-theme='dark'] .planner-add-btn {
+  border-color: var(--btn-bg);
+  background: var(--btn-bg);
+  color: var(--btn-ink);
+}
+
+[data-theme='dark'] .planner-add-btn:disabled {
+  opacity: 0.4;
+}
+
+[data-theme='dark'] .planner-item input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+[data-theme='dark'] .planner-item input[type='checkbox']:checked::after {
+  border-left-color: var(--btn-ink);
+  border-bottom-color: var(--btn-ink);
+}
+
+[data-theme='dark'] .planner-remove {
+  opacity: 0.6;
+}

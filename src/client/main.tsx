@@ -42,6 +42,10 @@ function App() {
     }
   }, [])
 
+  // `/guest` sends the browser here when every guest workspace is taken.
+  const guestFull =
+    new URLSearchParams(window.location.search).get('guest') === 'full'
+
   if (signedOut)
     return (
       <div className="boot">
@@ -52,9 +56,16 @@ function App() {
         <a className="btn primary" href="/auth/freebuff/signin">
           Sign in with Freebuff
         </a>
-        <a className="btn ghost" href="/guest">
-          Continue without an account
-        </a>
+        {guestFull ? (
+          <p className="fineprint">
+            There is no room for another guest workspace right now, so signing
+            in is the way in.
+          </p>
+        ) : (
+          <a className="btn ghost" href="/guest">
+            Continue without an account
+          </a>
+        )}
       </div>
     )
   if (error) return <div className="boot">{error}</div>

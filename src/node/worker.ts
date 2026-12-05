@@ -1,6 +1,13 @@
 import { createApp } from '../server/app.ts'
+import { ensureSchema } from '../server/db.ts'
 import { type Env } from '../server/env'
-import { guestOwner, newGuest } from './guest.ts'
+import type { SqlDatabase } from '../server/sql'
+import {
+  guestLimit,
+  guestWorkspaces,
+  newGuest,
+  pickViewer,
+} from './guest.ts'
 import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth'
 
 interface WorkerEnv extends Env {
@@ -9,35 +16,27 @@ interface WorkerEnv extends Env {
   FREEBUFF_CLIENT_ID: string
   FREEBUFF_ISSUER?: string
   APP_ORIGIN: string
+  /** Optional cap on guest workspaces; `guestLimit` explains how it is read. */
+  MAX_GUEST_WORKSPACES?: string
 }
 
 const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE']
 
-// One instance per isolate
-let auth: ReturnType<typeof createFreebuffAuth> | undefined
-let app: ReturnType<typeof createApp> | undefined
+interface Worker {
+  db: unknown
+  auth: ReturnType<typeof createFreebuffAuth>
+  app: ReturnType<typeof createApp>
+}
 
-function setup(env: WorkerEnv) {
-  auth ??= createFreebuffAuth({
+/** The app and its auth, wired to one database. */
+function build(env: WorkerEnv): Worker {
+  const db = env.DB as SqlDatabase
+  const auth = createFreebuffAuth({
     clientId: env.FREEBUFF_CLIENT_ID,
     issuer: env.FREEBUFF_ISSUER,
     baseUrl: env.APP_ORIGIN,
   })
-  const signedIn = auth
-
-  /**
-   * Who this request speaks for: the signed-in account, or the guest workspace
-   * the browser was given when it chose to continue without one. A real
-   * session always wins, so signing in picks up from the account.
-   */
-  const viewer = async (request: Request) => {
-    const user = await signedIn.getUser(request)
-    if (user) return { sub: user.sub }
-    const guest = guestOwner(request)
-    return guest ? { sub: guest, guest: true } : null
-  }
-
-  app ??= createApp(env.DB as any, {
+  const app = createApp(db, {
     AI_PROVIDER: env.AI_PROVIDER,
     AI_BASE_URL: env.AI_BASE_URL,
     AI_MODEL: env.AI_MODEL,
@@ -53,7 +52,8 @@ function setup(env: WorkerEnv) {
     OLLAMA_BASE_URL: env.OLLAMA_BASE_URL,
     OLLAMA_MODEL: env.OLLAMA_MODEL,
   } as any, {
-    getUser: viewer,
+    getUser: async (request: Request) =>
+      pickViewer(await auth.getUser(request), request),
     // Writes are accepted only on the addresses this deployment answers on: the
     // site's own origin, plus the loopback names a local `wrangler dev` uses.
     hostAllowlist: new Set([
@@ -63,16 +63,42 @@ function setup(env: WorkerEnv) {
       new URL(env.APP_ORIGIN).hostname,
     ]),
   })
+  return { db: env.DB, auth, app }
+}
+
+/**
+ * Kept for the next request in this isolate, per database. Nothing about the
+ * owner of a request lives here — that comes from the request itself — so two
+ * visitors sharing the instance never share a notebook.
+ */
+let built: Worker | undefined
+
+function setup(env: WorkerEnv) {
+  const current = built && built.db === env.DB ? built : build(env)
+  built = current
+  const { auth: signedIn, app } = current
+
+  /** Who this request speaks for: the account, or this browser's guest. */
+  const viewer = async (request: Request) =>
+    pickViewer(await signedIn.getUser(request), request)
 
   return signedIn.wrap(async (request: Request, env: WorkerEnv) => {
     const url = new URL(request.url)
 
-    // Continuing without an account: hand this browser a guest workspace.
+    // Continuing without an account: hand this browser a guest workspace, as
+    // long as the database still has room for one.
     if (url.pathname === '/guest') {
       if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response('Use GET.', { status: 405 })
       if (await viewer(request))
         return new Response(null, { status: 303, headers: { Location: '/' } })
+      const db = env.DB as SqlDatabase
+      await ensureSchema(db)
+      if ((await guestWorkspaces(db)) >= guestLimit(env.MAX_GUEST_WORKSPACES))
+        return new Response(null, {
+          status: 303,
+          headers: { Location: '/?guest=full' },
+        })
       const { cookie } = newGuest()
       return new Response(null, {
         status: 303,
@@ -107,7 +133,7 @@ function setup(env: WorkerEnv) {
     }
 
     // Serve static assets or API
-    const response = await app!.fetch(request)
+    const response = await app.fetch(request)
     // If the app returned 404 for a non-API path, try static assets
     if (response.status === 404 && !url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request)

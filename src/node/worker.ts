@@ -1,5 +1,6 @@
 import { createApp } from '../server/app.ts'
 import { type Env } from '../server/env'
+import { guestOwner, newGuest } from './guest.ts'
 import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth'
 
 interface WorkerEnv extends Env {
@@ -9,6 +10,8 @@ interface WorkerEnv extends Env {
   FREEBUFF_ISSUER?: string
   APP_ORIGIN: string
 }
+
+const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE']
 
 // One instance per isolate
 let auth: ReturnType<typeof createFreebuffAuth> | undefined
@@ -21,6 +24,18 @@ function setup(env: WorkerEnv) {
     baseUrl: env.APP_ORIGIN,
   })
   const signedIn = auth
+
+  /**
+   * Who this request speaks for: the signed-in account, or the guest workspace
+   * the browser was given when it chose to continue without one. A real
+   * session always wins, so signing in picks up from the account.
+   */
+  const viewer = async (request: Request) => {
+    const user = await signedIn.getUser(request)
+    if (user) return { sub: user.sub }
+    const guest = guestOwner(request)
+    return guest ? { sub: guest, guest: true } : null
+  }
 
   app ??= createApp(env.DB as any, {
     AI_PROVIDER: env.AI_PROVIDER,
@@ -38,10 +53,7 @@ function setup(env: WorkerEnv) {
     OLLAMA_BASE_URL: env.OLLAMA_BASE_URL,
     OLLAMA_MODEL: env.OLLAMA_MODEL,
   } as any, {
-    getUser: async (request: Request) => {
-      const user = await signedIn.getUser(request)
-      return user ? { sub: user.sub } : null
-    },
+    getUser: viewer,
     // Writes are accepted only on the addresses this deployment answers on: the
     // site's own origin, plus the loopback names a local `wrangler dev` uses.
     hostAllowlist: new Set([
@@ -55,24 +67,36 @@ function setup(env: WorkerEnv) {
   return signedIn.wrap(async (request: Request, env: WorkerEnv) => {
     const url = new URL(request.url)
 
-    // Health check (no auth needed)
+    // Continuing without an account: hand this browser a guest workspace.
+    if (url.pathname === '/guest') {
+      if (request.method !== 'GET' && request.method !== 'HEAD')
+        return new Response('Use GET.', { status: 405 })
+      if (await viewer(request))
+        return new Response(null, { status: 303, headers: { Location: '/' } })
+      const { cookie } = newGuest()
+      return new Response(null, {
+        status: 303,
+        headers: { Location: '/', 'Set-Cookie': cookie },
+      })
+    }
+
+    // Health check (no account needed)
     if (url.pathname === '/api/health') {
       return new Response(JSON.stringify({ ok: true }), {
         headers: { 'Content-Type': 'application/json' },
       })
     }
 
-    // API routes: require auth
+    // API routes: an account or a guest workspace is required
     if (url.pathname.startsWith('/api/')) {
-      const user = await signedIn.getUser(request)
-      if (!user) {
+      if (!(await viewer(request))) {
         return new Response(JSON.stringify({ error: 'Sign in required' }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
         })
       }
       // State-changing requests: same-origin only
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
+      if (WRITE_METHODS.includes(request.method)) {
         if (!isSameOriginRequest(request, env.APP_ORIGIN)) {
           return new Response(JSON.stringify({ error: 'Cross-origin request refused.' }), {
             status: 403,

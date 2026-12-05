@@ -45,9 +45,15 @@ function App() {
   if (signedOut)
     return (
       <div className="boot">
-        <p>Studydeck keeps your notebooks on your Freebuff account.</p>
+        <p>
+          Sign in and your notebooks follow you to every device, or start here
+          without an account and keep them in this browser.
+        </p>
         <a className="btn primary" href="/auth/freebuff/signin">
           Sign in with Freebuff
+        </a>
+        <a className="btn ghost" href="/guest">
+          Continue without an account
         </a>
       </div>
     )

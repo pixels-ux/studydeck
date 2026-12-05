@@ -70,6 +70,11 @@ manifest in `sites-deploy.json` (entrypoint `worker.js`, modules from
 host injects them; there is no client secret. Upload nothing from
 `dist/worker` — that file is not bundled.
 
+A visitor who would rather not sign in can choose **Continue without an
+account**: `/guest` puts a random id in a `studydeck_guest` cookie, and the
+worker treats it as an owner named `guest-<id>`. Their notebooks stay on the
+server, tied to that browser, and signing in later switches to the account.
+
 A local run is unchanged by all of this: with no account in front of it the
 owner is `local`, the data file is the same single SQLite file, and Settings
 offers no sign-out.

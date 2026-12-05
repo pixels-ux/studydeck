@@ -349,7 +349,10 @@ export type WorkspaceData = {
   library: LibraryMessage[]
   profile: Profile | null
   ai: AiState
-  /** True when the workspace belongs to a signed-in Freebuff account. */
-  account: { hosted: boolean }
+  /**
+   * Whether the workspace is served with accounts, and whether this visitor is
+   * using it without one.
+   */
+  account: { hosted: boolean; guest: boolean }
 }
 

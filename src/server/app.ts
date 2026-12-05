@@ -101,7 +101,14 @@ import {
 /** One person uses one copy of Studydeck, so there is a single workspace. */
 
 type AppContext = {
-  Variables: { db: SqlDatabase; owner: string; notebook: Notebook; baseOwner: string }
+  Variables: {
+    db: SqlDatabase
+    owner: string
+    notebook: Notebook
+    baseOwner: string
+    /** True when this workspace belongs to a visitor who has not signed in. */
+    guest: boolean
+  }
 }
 
 /** A write must come from this origin, so another tab cannot post behind us. */
@@ -1001,7 +1008,12 @@ export function createApp(
     backups?: BackupStore
     hostAllowlist?: ReadonlySet<string>
     baseOwner?: string
-    getUser?: (request: Request) => Promise<{ sub: string } | null> | { sub: string } | null
+    getUser?: (
+      request: Request,
+    ) =>
+      | Promise<{ sub: string; guest?: boolean } | null>
+      | { sub: string; guest?: boolean }
+      | null
   } = {},
 ) {
   // The local server has one owner; a hosted worker passes the signed-in sub
@@ -1070,6 +1082,7 @@ export function createApp(
     const user = await options.getUser?.(c.req.raw)
     const baseOwner = user?.sub ?? fallbackBaseOwner
     c.set('baseOwner', baseOwner)
+    c.set('guest', user?.guest === true)
     const notebook = await resolveNotebook(baseOwner, c.req.header('x-notebook'))
     c.set('notebook', notebook)
     c.set('owner', `${baseOwner}:${notebook.id}`)
@@ -1108,6 +1121,7 @@ export function createApp(
     owner: string,
     notebook: Notebook,
     baseOwner: string,
+    guest: boolean,
   ) {
     const [
       subjects,
@@ -1246,13 +1260,13 @@ export function createApp(
         provider: provider?.label ?? null,
         model: provider?.model ?? null,
       },
-      // Only a workspace served with accounts has a session to leave.
-      account: { hosted: options.getUser !== undefined },
+      // Only a workspace served with accounts has a sign-in or a sign-out.
+      account: { hosted: options.getUser !== undefined, guest },
     }
   }
 
   app.get('/api/data', async (c) =>
-    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'))),
+    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest'))),
   )
 
   /** Every notebook on this computer, with the one being looked at. */
@@ -1321,7 +1335,7 @@ export function createApp(
     const parts = []
     for (const notebook of books) {
       const owner = scopedOwner(notebook.id, c.get('baseOwner'))
-      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'))
+      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'), c.get('guest'))
       const days = await db
         .prepare(
           `SELECT ${dayLogColumns} FROM day_logs WHERE owner_sub = ? ORDER BY date ASC`,
@@ -1540,7 +1554,7 @@ export function createApp(
     return c.json({
       added,
       notebooks: await notebooks(c.get('baseOwner')),
-      workspace: await workspace(db, env, scopedOwner(current.id, c.get('baseOwner')), current, c.get('baseOwner')),
+      workspace: await workspace(db, env, scopedOwner(current.id, c.get('baseOwner')), current, c.get('baseOwner'), c.get('guest')),
     })
   })
 
@@ -2068,7 +2082,7 @@ export function createApp(
       added,
       skipped,
       notebooks: await notebooks(c.get('baseOwner')),
-      workspace: await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner')),
+      workspace: await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest')),
     })
   })
 
@@ -2099,7 +2113,7 @@ export function createApp(
         db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
       ),
     )
-    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest')))
   })
 
   /**
@@ -2271,7 +2285,7 @@ export function createApp(
       await db.batch(statements.slice(index, index + 40))
     }
 
-    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest')))
   })
 
   app.post('/api/subjects', async (c) => {

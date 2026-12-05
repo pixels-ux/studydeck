@@ -35,14 +35,30 @@ const dataFor = async (sub: string): Promise<WorkspaceData> =>
 
 describe('two signed-in users', () => {
   test('are told the workspace is on an account, locals are not', async () => {
-    expect((await dataFor('user-alice')).account).toEqual({ hosted: true })
+    expect((await dataFor('user-alice')).account).toEqual({
+      hosted: true,
+      guest: false,
+    })
 
     const local = createApp(openDatabase(':memory:'), {})
     const answer = await local.request('http://localhost/api/data', {
       headers: { Origin: 'http://localhost' },
     })
     const data = (await answer.json()) as WorkspaceData
-    expect(data.account).toEqual({ hosted: false })
+    expect(data.account).toEqual({ hosted: false, guest: false })
+  })
+
+  test('can work as a guest, and are told so', async () => {
+    const guest = createApp(openDatabase(':memory:'), {}, {
+      getUser: () => ({ sub: 'guest-0b1f2c3d', guest: true }),
+    })
+    const answer = await guest.request('http://localhost/api/data', {
+      headers: { Origin: 'http://localhost' },
+    })
+    const data = (await answer.json()) as WorkspaceData
+    expect(data.account).toEqual({ hosted: true, guest: true })
+    // A guest still gets a workspace of their own to write into.
+    expect(data.notebooks).toHaveLength(1)
   })
 
   test('never see each other’s notebook', async () => {

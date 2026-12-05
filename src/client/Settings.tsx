@@ -261,7 +261,24 @@ export default function Settings({
         </div>
       </section>
 
-      {data.account.hosted ? (
+      {data.account.guest ? (
+        <section className="card">
+          <div className="card-head">
+            <h3>Account</h3>
+            <span className="count">No account</span>
+          </div>
+          <p className="muted">
+            You are working without an account, so these notebooks live in this
+            browser only. Sign in and they are kept with your Freebuff account
+            on every device you use.
+          </p>
+          <div className="form-actions">
+            <a className="btn" href="/auth/freebuff/signin">
+              Sign in with Freebuff
+            </a>
+          </div>
+        </section>
+      ) : data.account.hosted ? (
         <section className="card">
           <div className="card-head">
             <h3>Account</h3>

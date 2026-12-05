@@ -7,6 +7,8 @@ import {
   type ReactNode,
 } from 'react'
 import type {
+  PlannerInput,
+  PlannerItem,
   AiAction,
   AiActionInput,
   Entry,
@@ -50,6 +52,8 @@ export type Workspace = {
   ) => Promise<void>
   saveTask: (input: TaskInput, id?: string) => Promise<Task>
   deleteTask: (id: string) => Promise<void>
+  savePlannerItem: (input: PlannerInput, id?: string) => Promise<PlannerItem>
+  deletePlannerItem: (id: string) => Promise<void>
   saveNote: (input: NoteInput, id?: string) => Promise<Note>
   deleteNote: (id: string) => Promise<void>
   saveAction: (input: AiActionInput, id?: string) => Promise<AiAction>
@@ -265,6 +269,33 @@ export function WorkspaceProvider({
     bumpRevision()
   }, [bumpRevision])
 
+  const savePlannerItem = useCallback(
+    async (input: PlannerInput, id?: string) => {
+      const result = await api<{ item: PlannerItem }>(
+        id ? `/api/planner/${id}` : '/api/planner',
+        { method: id ? 'PATCH' : 'POST', body: input },
+      )
+      setData((current) => ({
+        ...current,
+        planner: id
+          ? current.planner.map((item) =>
+              item.id === id ? result.item : item,
+            )
+          : [...current.planner, result.item],
+      }))
+      return result.item
+    },
+    [],
+  )
+
+  const deletePlannerItem = useCallback(async (id: string) => {
+    await api<{ ok: boolean }>(`/api/planner/${id}`, { method: 'DELETE' })
+    setData((current) => ({
+      ...current,
+      planner: current.planner.filter((item) => item.id !== id),
+    }))
+  }, [])
+
   const saveNote = useCallback(async (input: NoteInput, id?: string) => {
     const result = await api<{ note: Note }>(
       id ? `/api/notes/${id}` : '/api/notes',
@@ -435,6 +466,8 @@ export function WorkspaceProvider({
       recordStudy,
       saveTask,
       deleteTask,
+      savePlannerItem,
+      deletePlannerItem,
       saveNote,
       deleteNote,
       saveAction,
@@ -465,6 +498,8 @@ export function WorkspaceProvider({
       recordStudy,
       saveTask,
       deleteTask,
+      savePlannerItem,
+      deletePlannerItem,
       saveNote,
       deleteNote,
       saveAction,

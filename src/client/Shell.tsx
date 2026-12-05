@@ -12,6 +12,7 @@ import Setup from './Setup'
 import StudyDesk from './StudyDesk'
 import Syllabus from './Syllabus'
 import Timetable from './Timetable'
+import Week from './Week'
 import Work from './Work'
 import {
   alertPlan,
@@ -29,6 +30,7 @@ import { useWorkspace } from './workspace'
 
 export type Tab =
   | 'today'
+  | 'planner'
   | 'health'
   | 'revision'
   | 'review'
@@ -42,6 +44,11 @@ export type Tab =
 
 const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'today', label: 'Today', hint: 'Classes, work and exams' },
+  {
+    id: 'planner',
+    label: 'Planner',
+    hint: 'Your own week, apart from school work',
+  },
   {
     id: 'health',
     label: 'Subject health',
@@ -389,6 +396,7 @@ export default function Shell() {
           ) : (
             <>
               {tab === 'today' && <Home onNavigate={go} />}
+              {tab === 'planner' && <Week />}
               {tab === 'health' && <Health onNavigate={go} />}
               {tab === 'revision' && <RevisionSheet onNavigate={go} />}
               {tab === 'review' && <Review onNavigate={go} />}

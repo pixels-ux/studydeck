@@ -125,6 +125,11 @@ async function seedEveryTable(
       await inBook('/api/notes', 'POST', { title: 'Deck', body: 'Q: a?\nA: b.' })
     ).json()) as { note: { id: string } }
   ).note
+  await inBook('/api/planner', 'POST', {
+    date: today,
+    title: 'Football practice',
+    done: false,
+  })
   const source = (
     (await (
       await inBook('/api/sources', 'POST', {
@@ -510,6 +515,7 @@ async function olderCopy(
   file.version = version
   for (const part of file.notebooks ?? []) {
     if (version < 4) delete part.sessions
+    if (version < 5) delete part.planner
     if (version < 3) {
       delete part.reviews
       delete part.reviewLog
@@ -580,7 +586,8 @@ async function restoreScan(version: number) {
     (name) =>
       name !== 'review_undo' &&
       (version >= 3 || !['card_reviews', 'review_log'].includes(name)) &&
-      (version >= 4 || name !== 'study_sessions'),
+      (version >= 4 || name !== 'study_sessions') &&
+      (version >= 5 || name !== 'planner_items'),
   )
   const back = await columnsHolding(db, copied.owner)
   for (const table of carried) expect(back).toContain(`${table}.owner_sub`)
@@ -681,9 +688,13 @@ test('restoring a version 1 copy leaves nothing of the open book or the one besi
   // wrote: no timed minutes, no review progress and no one-step undo.
   const carried = NOTEBOOK_TABLES.filter(
     (name) =>
-      !['card_reviews', 'review_log', 'review_undo', 'study_sessions'].includes(
-        name,
-      ),
+      ![
+        'card_reviews',
+        'review_log',
+        'review_undo',
+        'study_sessions',
+        'planner_items',
+      ].includes(name),
   )
   const landed = await columnsHolding(db, scopedOwner(open))
   for (const table of carried) expect(landed).toContain(`${table}.owner_sub`)
@@ -718,6 +729,25 @@ test('deleting a block leaves its id and its minutes in no column of any table',
   expect(left).toContain('tasks.owner_sub')
   expect(left).toContain('study_notes.owner_sub')
   expect(left).not.toContain('study_sessions.owner_sub')
+})
+
+test('deleting a planner line leaves its id in no column of any table', async () => {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {})
+  const plan = (
+    (await (
+      await call(app, '/api/planner', 'POST', {
+        date: localToday(),
+        title: 'Football practice',
+        done: false,
+      })
+    ).json()) as { item: { id: string } }
+  ).item
+  expect(await columnsHolding(db, plan.id)).toEqual(['planner_items.id'])
+
+  expect((await remove(app, `/api/planner/${plan.id}`)).status).toBe(200)
+
+  expect(await columnsHolding(db, plan.id)).toEqual([])
 })
 
 test('deleting a task leaves its id in no column of any table', async () => {

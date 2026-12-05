@@ -11,6 +11,7 @@ import type {
   Note,
   Notebook,
   Plan,
+  PlannerItem,
   Priority,
   Profile,
   Source,
@@ -73,6 +74,16 @@ const schema = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner_sub, done, due_date)`,
+  `CREATE TABLE IF NOT EXISTS planner_items (
+    id TEXT PRIMARY KEY,
+    owner_sub TEXT NOT NULL,
+    date TEXT NOT NULL,
+    title TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS planner_owner ON planner_items(owner_sub, date)`,
+  `CREATE INDEX IF NOT EXISTS planner_done ON planner_items(owner_sub, done)`,
   `CREATE TABLE IF NOT EXISTS study_notes (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
@@ -220,6 +231,7 @@ export const NOTEBOOK_TABLES = [
   'subjects',
   'entries',
   'tasks',
+  'planner_items',
   'study_notes',
   'card_reviews',
   'review_log',
@@ -593,6 +605,21 @@ export const mapTask = (row: TaskRow): Task => ({
   priority: row.priority as Priority,
   done: row.done === 1,
   details: row.details,
+  createdAt: row.created_at,
+})
+
+export type PlannerRow = {
+  id: string
+  date: string
+  title: string
+  done: number
+  created_at: number
+}
+export const mapPlannerItem = (row: PlannerRow): PlannerItem => ({
+  id: row.id,
+  date: row.date,
+  title: row.title,
+  done: row.done === 1,
   createdAt: row.created_at,
 })
 

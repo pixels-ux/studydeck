@@ -171,7 +171,7 @@ test('a backup restores every notebook it holds', async () => {
   const owner = scopedOwner(sourceData.notebookId)
   await seed(source.db, owner)
   const file = await backupOf(source.db)
-  expect(file.version).toBe(4)
+  expect(file.version).toBe(5)
   expect(file.notebooks).toHaveLength(1)
 
   const target = harness()

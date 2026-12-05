@@ -57,6 +57,25 @@ export type TaskInput = {
   done: boolean
 }
 
+/**
+ * One line of the student's own week. It is not school work and belongs to no
+ * subject: a thing they mean to do on a day, and whether they did it.
+ */
+export type PlannerItem = {
+  id: string
+  /** YYYY-MM-DD. */
+  date: string
+  title: string
+  done: boolean
+  createdAt: number
+}
+
+export type PlannerInput = {
+  date: string
+  title: string
+  done: boolean
+}
+
 export type Note = {
   id: string
   subjectId: string | null
@@ -328,6 +347,8 @@ export type WorkspaceData = {
   subjects: Subject[]
   entries: Entry[]
   tasks: Task[]
+  /** Your own plans for the week, oldest first. */
+  planner: PlannerItem[]
   /** Saved day check-ins, newest 60, which the week in review reads. */
   days: DayLog[]
   /** Minutes the timer ran on each planned block, newest evening first. */

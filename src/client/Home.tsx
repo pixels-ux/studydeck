@@ -1,14 +1,16 @@
-import { useMemo } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { unitsFor } from '../shared/curriculum'
 import type { Task } from '../shared/types'
 import type { Tab } from './Shell'
 import {
+  DAY_LONG,
   DAY_SHORT,
   daysBetween,
   fmtDate,
   fmtDateLong,
   fmtDuration,
   fmtTime,
+  fromISO,
   greeting,
   minutesNow,
   todayISO,
@@ -42,7 +44,8 @@ function taskInput(task: Task, done: boolean) {
 }
 
 export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void }) {
-  const { data, saveTask, revisionVersion } = useWorkspace()
+  const { data, saveTask, savePlannerItem, revisionVersion } = useWorkspace()
+  const [planTitle, setPlanTitle] = useState('')
   const today = todayISO()
   const weekday = dayIndexOf(today)
   const now = minutesNow()
@@ -94,6 +97,8 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     .sort((a, b) => a.examDate.localeCompare(b.examDate))[0]
 
   const cardsDue = data.review.due + data.review.fresh
+  const todayPlans = data.planner.filter((item) => item.date === today)
+  const plansDone = todayPlans.filter((item) => item.done).length
   const classLevel = data.profile?.classLevel ?? 10
   const covered = new Set(
     data.syllabus.map((tick) => `${tick.subjectId}::${tick.chapter}`),
@@ -132,10 +137,25 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
     null,
   )
 
+  async function addPlan(event: FormEvent) {
+    event.preventDefault()
+    const title = planTitle.trim()
+    if (!title) return
+    setPlanTitle('')
+    await savePlannerItem({ date: today, title, done: false })
+  }
+
   return (
     <div className="stack">
-      <section className="hero-strip">
-        <div className="hero-copy">
+      <section className="day-header">
+        <div className="day-date-tile" aria-hidden="true">
+          <span className="day-date-weekday">{DAY_LONG[weekday]}</span>
+          <strong className="day-date-number">{fromISO(today).getDate()}</strong>
+          <span className="day-date-month">
+            {fromISO(today).toLocaleString(undefined, { month: 'short' })}
+          </span>
+        </div>
+        <div className="day-header-main">
           <p className="eyebrow">
             {data.profile ? `Class ${data.profile.classLevel} · ` : ''}
             {fmtDateLong(today)}
@@ -150,16 +170,19 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
                 ? 'Your classes are done for today.'
                 : 'No classes today. A good day to get ahead.'}
           </p>
-          <div className="hero-actions">
+          <div className="day-header-actions">
             <button className="btn primary" onClick={() => onNavigate('timetable')}>
               Open timetable
+            </button>
+            <button className="btn ghost" onClick={() => onNavigate('planner')}>
+              Open planner
             </button>
             <button className="btn ghost" onClick={() => onNavigate('desk')}>
               Ask my notes
             </button>
           </div>
         </div>
-        <div className="next-card">
+        <div className="day-next">
           {nextClass ? (
             <>
               <p className="eyebrow">Next class</p>
@@ -242,7 +265,7 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
 
       <ChapterRevisits />
 
-      <div className="stats">
+      <div className="stats day-stats">
         <div className="stat">
           <strong>{classes.length}</strong>
           <span>classes today</span>
@@ -272,22 +295,31 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
           {classes.length + revision.length === 0 ? (
             <p className="empty-line">Nothing scheduled. Your evening is yours.</p>
           ) : (
-            <ul className="agenda">
+            <ul className="day-timeline">
               {[...classes, ...revision]
                 .sort((a, b) => a.startMin - b.startMin)
                 .map((entry) => {
                   const tone = subject(entry.subjectId)?.color ?? '#5f6d5f'
                   return (
-                    <li key={entry.id} className="agenda-row">
-                      <span className="agenda-time">{fmtTime(entry.startMin)}</span>
-                      <span className="agenda-bar" style={{ background: tone }} />
-                      <span className="agenda-main">
+                    <li key={entry.id} className="timeline-row">
+                      <span className="timeline-time">
+                        {fmtTime(entry.startMin)}
+                      </span>
+                      <span
+                        className="timeline-dot"
+                        style={{ background: tone }}
+                        aria-hidden="true"
+                      />
+                      <span className="timeline-main">
                         <strong>{entry.title}</strong>
                         <span className="muted">
                           {[entry.room, entry.kind === 'study' ? 'Revision' : '']
                             .filter(Boolean)
                             .join(' · ') || fmtTime(entry.endMin)}
                         </span>
+                      </span>
+                      <span className="timeline-end">
+                        {fmtTime(entry.endMin)}
                       </span>
                     </li>
                   )
@@ -340,6 +372,60 @@ export default function Home({ onNavigate }: { onNavigate: (tab: Tab) => void })
           )}
         </section>
       </div>
+
+      <section className="card">
+        <div className="card-head">
+          <h3>Your plans today</h3>
+          <button className="btn ghost small" onClick={() => onNavigate('planner')}>
+            Week planner
+          </button>
+        </div>
+        {todayPlans.length === 0 ? (
+          <p className="empty-line">
+            Nothing of your own planned for today. It does not have to be school
+            work.
+          </p>
+        ) : (
+          <ul className="planner-items">
+            {todayPlans.map((item) => (
+              <li
+                key={item.id}
+                className={item.done ? 'planner-item done' : 'planner-item'}
+              >
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  aria-label={`Mark ${item.title} ${item.done ? 'not done' : 'done'}`}
+                  onChange={() =>
+                    void savePlannerItem(
+                      { date: item.date, title: item.title, done: !item.done },
+                      item.id,
+                    )
+                  }
+                />
+                <span className="planner-item-title">{item.title}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {todayPlans.length > 0 ? (
+          <p className="fineprint">
+            {plansDone} of {todayPlans.length} done today.
+          </p>
+        ) : null}
+        <form className="planner-add" onSubmit={(event) => void addPlan(event)}>
+          <input
+            value={planTitle}
+            maxLength={120}
+            placeholder="Add something of your own for today…"
+            aria-label="Add a plan for today"
+            onChange={(event) => setPlanTitle(event.target.value)}
+          />
+          <button type="submit" className="btn primary small" disabled={!planTitle.trim()}>
+            Add
+          </button>
+        </form>
+      </section>
 
       <section className="card">
         <div className="card-head">

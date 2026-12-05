@@ -25,6 +25,7 @@ import type {
   EntryInput,
   NoteInput,
   Plan,
+  PlannerInput,
   Priority,
   LibrarySearchHit,
   ReviewResult,
@@ -77,6 +78,7 @@ import {
   mapLibraryMessage,
   mapNote,
   mapNotebook,
+  mapPlannerItem,
   mapProfile,
   mapSource,
   mapStudySession,
@@ -91,6 +93,7 @@ import {
   type LibraryMessageRow,
   type NoteRow,
   type NotebookRow,
+  type PlannerRow,
   type ProfileRow,
   type SourceRow,
   type StudySessionRow,
@@ -249,6 +252,14 @@ function parseTask(body: Record<string, unknown>): TaskInput | null {
   }
 }
 
+/** One line of the student's own week: a date, a title, and whether it is done. */
+function parsePlanner(body: Record<string, unknown>): PlannerInput | null {
+  const date = clean(body.date, 10)
+  const title = clean(body.title, 120)
+  if (!DATE_PATTERN.test(date) || !title) return null
+  return { date, title, done: body.done === true }
+}
+
 function parseNote(body: Record<string, unknown>): NoteInput | null {  if (typeof body.body === 'string' && body.body.length > 8000) return null
   const noteBody = typeof body.body === 'string' ? body.body : ''
   const subjectId = optionalIdentifier(body.subjectId)
@@ -368,6 +379,7 @@ const entryColumns =
 const taskColumns =
   'id, subject_id, title, due_date, priority, done, details, created_at'
 const noteColumns = 'id, subject_id, title, body, created_at, updated_at'
+const plannerColumns = 'id, date, title, done, created_at'
 const sourceColumns =
   'id, subject_id, title, origin, body, created_at, updated_at'
 const messageColumns =
@@ -390,6 +402,8 @@ const TRANSFORM_TITLES: Record<Transform, string> = {
 const MAX_ACTION_NAME = 60
 const MAX_ACTION_PROMPT = 2_000
 const MAX_ACTIONS = 50
+/** One notebook's planner is a week at a time, not a diary of years. */
+const MAX_PLANNER_ITEMS = 2_000
 
 function parseAction(body: Record<string, unknown>): AiActionInput | null {
   const name = clean(body.name, MAX_ACTION_NAME)
@@ -461,14 +475,14 @@ const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 const EXTRACT_PATH = '/api/library/extract'
 const MAX_EXTRACT_BYTES = 25 * 1024 * 1024
 const MAX_IMPORT_STATEMENTS = 5_000
-const BACKUP_VERSION = 4
+const BACKUP_VERSION = 5
 /** How many missed cards one practice session hands out. */
 const PRACTICE_LIMIT = 20
 /**
  * Older files are still read: a version 2 file carries no review history, and
  * a version 3 file carries no timed minutes.
  */
-const IMPORT_VERSIONS = [2, 3, BACKUP_VERSION]
+const IMPORT_VERSIONS = [2, 3, 4, BACKUP_VERSION]
 const MAX_TIME = 9_000_000_000_000
 const MAX_LIBRARY_BODY = 8_000
 const MAX_CHAPTER = 200
@@ -478,6 +492,11 @@ const IMPORT_FAILED = 'That file could not be read as a Studydeck backup.'
 type ImportSubject = { id: string; input: SubjectInput; createdAt: number }
 type ImportBlock = { id: string; input: EntryInput }
 type ImportTask = { id: string; input: TaskInput; createdAt: number }
+type ImportPlanner = {
+  id: string
+  input: PlannerInput
+  createdAt: number
+}
 type ImportNote = {
   id: string
   input: NoteInput
@@ -545,6 +564,7 @@ type Backup = {
   subjects: ImportSubject[]
   entries: ImportBlock[]
   tasks: ImportTask[]
+  planner: ImportPlanner[]
   notes: ImportNote[]
   actions: ImportAction[]
   sources: ImportSource[]
@@ -559,6 +579,7 @@ type ImportCounts = {
   subjects: number
   entries: number
   tasks: number
+  planner: number
   notes: number
   actions: number
   sources: number
@@ -575,6 +596,7 @@ const emptyCounts = (): ImportCounts => ({
   subjects: 0,
   entries: 0,
   tasks: 0,
+  planner: 0,
   notes: 0,
   actions: 0,
   sources: 0,
@@ -758,6 +780,18 @@ function parseNotebookData(
     if (!id || !input || createdAt === null || tasks.some((row) => row.id === id))
       return { error: 'That backup has a task Studydeck could not read.' }
     tasks.push({ id, input, createdAt })
+  }
+
+  const plannerList = backupRecords(body.planner, MAX_PLANNER_ITEMS)
+  if (!plannerList) return { error: IMPORT_FAILED }
+  const planner: ImportPlanner[] = []
+  for (const record of plannerList) {
+    const id = identifier(record.id)
+    const input = parsePlanner(record)
+    const createdAt = stamp(record.createdAt)
+    if (!id || !input || createdAt === null || planner.some((row) => row.id === id))
+      return { error: 'That backup has a planner item Studydeck could not read.' }
+    planner.push({ id, input, createdAt })
   }
 
   const noteList = backupRecords(body.notes, 200)
@@ -975,6 +1009,7 @@ function parseNotebookData(
       subjects,
       entries,
       tasks,
+      planner,
       notes,
       actions,
       sources,
@@ -1136,6 +1171,7 @@ export function createApp(
       dayLogs,
       mistakeRows,
       sessionRows,
+      plannerRows,
     ] = await Promise.all([
       db
         .prepare(
@@ -1222,6 +1258,13 @@ export function createApp(
         )
         .bind(owner)
         .all<StudySessionRow>(),
+      // The student's own week, which the planner and Today both read.
+      db
+        .prepare(
+          `SELECT ${plannerColumns} FROM planner_items WHERE owner_sub = ? ORDER BY date ASC, created_at ASC LIMIT ${MAX_PLANNER_ITEMS}`,
+        )
+        .bind(owner)
+        .all<PlannerRow>(),
     ])
     const { provider } = await effectiveProvider(db, env, baseOwner)
     const today = localToday()
@@ -1246,6 +1289,7 @@ export function createApp(
       })),
       days: dayLogs.results.map(mapDayLog),
       sessions: sessionRows.results.map(mapStudySession),
+      planner: plannerRows.results.map(mapPlannerItem),
       mistakes: mistakeRows.results.map((row) => ({
         subjectId: row.subject_id,
         cards: row.cards,
@@ -1399,6 +1443,7 @@ export function createApp(
         subjects: data.subjects,
         entries: data.entries,
         tasks: data.tasks,
+        planner: data.planner,
         notes: data.notes,
         actions: data.actions,
         days: days.results.map(mapDayLog),
@@ -1584,6 +1629,7 @@ export function createApp(
       reviewRows,
       logRows,
       sessionRows,
+      plannerRows,
     ] = await Promise.all([
       db
         .prepare('SELECT id, name FROM subjects WHERE owner_sub = ?')
@@ -1633,6 +1679,10 @@ export function createApp(
         .prepare('SELECT date, entry_id FROM study_sessions WHERE owner_sub = ?')
         .bind(existing)
         .all<{ date: string; entry_id: string }>(),
+      db
+        .prepare('SELECT id FROM planner_items WHERE owner_sub = ?')
+        .bind(existing)
+        .all<{ id: string }>(),
     ])
 
     const existingSubjectIds = new Set(subjectRows.results.map((row) => row.id))
@@ -1641,6 +1691,7 @@ export function createApp(
     )
     const entryIds = new Set(entryRows.results.map((row) => row.id))
     const taskIds = new Set(taskRows.results.map((row) => row.id))
+    const plannerIds = new Set(plannerRows.results.map((row) => row.id))
     const noteIds = new Set(noteRows.results.map((row) => row.id))
     const actionIds = new Set(actionRows.results.map((row) => row.id))
     const sourceIds = new Set(sourceRows.results.map((row) => row.id))
@@ -1782,6 +1833,29 @@ export function createApp(
           ),
       )
       added.tasks += 1
+    }
+
+    for (const plan of backup.planner) {
+      if (plannerIds.has(plan.id)) {
+        skipped.planner += 1
+        continue
+      }
+      plannerIds.add(plan.id)
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO planner_items (id, owner_sub, date, title, done, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          )
+          .bind(
+            plan.id,
+            owner,
+            plan.input.date,
+            plan.input.title,
+            plan.input.done ? 1 : 0,
+            plan.createdAt,
+          ),
+      )
+      added.planner += 1
     }
 
     for (const note of backup.notes) {
@@ -2619,6 +2693,73 @@ export function createApp(
     return removed
       ? c.json({ ok: true })
       : c.json({ error: 'Task not found.' }, 404)
+  })
+
+  /** Your own week: what you mean to do on each day, apart from school work. */
+  app.post('/api/planner', async (c) => {
+    const body = await readBody(c.req.raw)
+    const input = body ? parsePlanner(body) : null
+    if (!input)
+      return c.json(
+        { error: 'A planner item needs a date and a title of 120 characters or fewer.' },
+        400,
+      )
+    const count = await db
+      .prepare('SELECT COUNT(*) AS total FROM planner_items WHERE owner_sub = ?')
+      .bind(c.get('owner'))
+      .first<{ total: number }>()
+    if ((count?.total ?? 0) >= MAX_PLANNER_ITEMS)
+      return c.json(
+        { error: `A notebook holds up to ${MAX_PLANNER_ITEMS} planner items.` },
+        400,
+      )
+    const row = await db
+      .prepare(
+        `INSERT INTO planner_items (id, owner_sub, date, title, done, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${plannerColumns}`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        c.get('owner'),
+        input.date,
+        input.title,
+        input.done ? 1 : 0,
+        Date.now(),
+      )
+      .first<PlannerRow>()
+    return c.json({ item: mapPlannerItem(row!) }, 201)
+  })
+
+  app.patch('/api/planner/:id', async (c) => {
+    const body = await readBody(c.req.raw)
+    const input = body ? parsePlanner(body) : null
+    if (!input) return c.json({ error: 'That planner item could not be saved.' }, 400)
+    const row = await db
+      .prepare(
+        `UPDATE planner_items SET date = ?, title = ?, done = ? WHERE id = ? AND owner_sub = ? RETURNING ${plannerColumns}`,
+      )
+      .bind(
+        input.date,
+        input.title,
+        input.done ? 1 : 0,
+        c.req.param('id'),
+        c.get('owner'),
+      )
+      .first<PlannerRow>()
+    return row
+      ? c.json({ item: mapPlannerItem(row) })
+      : c.json({ error: 'Planner item not found.' }, 404)
+  })
+
+  app.delete('/api/planner/:id', async (c) => {
+    const removed = await db
+      .prepare(
+        'DELETE FROM planner_items WHERE id = ? AND owner_sub = ? RETURNING id',
+      )
+      .bind(c.req.param('id'), c.get('owner'))
+      .first()
+    return removed
+      ? c.json({ ok: true })
+      : c.json({ error: 'Planner item not found.' }, 404)
   })
 
   app.post('/api/notes', async (c) => {

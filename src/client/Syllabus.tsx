@@ -1,15 +1,17 @@
 import { useEffect } from 'react'
 import { unitsFor } from '../shared/curriculum'
 import { fmtDate } from './dates'
-import type { Source, SourceKind } from '../shared/types'
+import type { Source, SourceKind, Subject } from '../shared/types'
 import { useWorkspace } from './workspace'
 
 export default function Syllabus({
   focus,
   onFocused,
+  onNavigate,
 }: {
   focus?: { subjectId: string; chapter: string } | null
   onFocused?: () => void
+  onNavigate?: (tab: 'library') => void
 }) {
   const { data, toggleChapter } = useWorkspace()
   const classLevel = data.profile?.classLevel ?? 10
@@ -25,15 +27,26 @@ export default function Syllabus({
     else material.set(source.subjectId, [source])
   }
 
-  /** The reference a chapter already has, or null when it has none yet. */
+  /**
+   * The reference a chapter already has, or null when it has none yet. The
+   * chapter is stored on the material, so renaming an item keeps its badge.
+   */
   const referenceOf = (subjectId: string, chapter: string): SourceKind | null => {
     const name = chapter.trim().toLowerCase()
-    const matches = (material.get(subjectId) ?? []).filter((source) => {
-      const title = source.title.trim().toLowerCase()
-      return title === name || title.includes(name)
-    })
+    const matches = (material.get(subjectId) ?? []).filter(
+      (source) => source.chapter.trim().toLowerCase() === name,
+    )
     const best = matches.find((source) => source.kind === 'ncert') ?? matches[0]
     return best ? best.kind : null
+  }
+
+  /** Sends a chapter to the Library with its form filled in for it. */
+  const addChapter = (subject: Subject, chapter: string) => {
+    sessionStorage.setItem(
+      'studydeck:newMaterial',
+      JSON.stringify({ subjectId: subject.id, chapter, kind: 'ncert' }),
+    )
+    onNavigate?.('library')
   }
 
   const rows = data.subjects.map((subject) => {
@@ -132,26 +145,34 @@ export default function Syllabus({
                       />
                       <span>{chapter}</span>
                     </label>
-                    <span
-                      className={`chapter-ref ${kind ? `is-${kind}` : 'is-empty'}`}
-                      title={
-                        kind === 'ncert'
-                          ? 'The NCERT chapter is in your Library'
+                    {kind ? (
+                      <span
+                        className={`chapter-ref is-${kind}`}
+                        title={
+                          kind === 'ncert'
+                            ? 'The NCERT chapter is in your Library'
+                            : kind === 'book'
+                              ? 'A supplementary book covers this chapter'
+                              : 'Your class notes cover this chapter'
+                        }
+                      >
+                        {kind === 'ncert'
+                          ? 'NCERT'
                           : kind === 'book'
-                            ? 'A supplementary book covers this chapter'
-                            : kind === 'notes'
-                              ? 'Your class notes cover this chapter'
-                              : 'Nothing in the Library for this chapter yet'
-                      }
-                    >
-                      {kind === 'ncert'
-                        ? 'NCERT'
-                        : kind === 'book'
-                          ? 'Book'
-                          : kind === 'notes'
-                            ? 'Class notes'
-                            : 'Empty'}
-                    </span>
+                            ? 'Book'
+                            : 'Class notes'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="chapter-ref is-empty"
+                        aria-label={`Add the NCERT chapter for ${chapter}`}
+                        title="Add this chapter to your Library"
+                        onClick={() => addChapter(subject, chapter)}
+                      >
+                        + Add
+                      </button>
+                    )}
                   </li>
                 )
               })}

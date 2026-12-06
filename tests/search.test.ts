@@ -67,6 +67,7 @@ function workspace(overrides: Partial<WorkspaceData> = {}): WorkspaceData {
         origin: 'Pasted',
         body: 'Concave mirrors reflect light inward.',
         kind: 'ncert',
+        chapter: 'Light – Reflection and Refraction',
         createdAt: 0,
         updatedAt: 0,
       },

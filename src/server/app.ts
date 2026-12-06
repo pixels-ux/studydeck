@@ -302,6 +302,8 @@ function parseSource(body: Record<string, unknown>): SourceInput | null {
     // A row written before references existed was brought in as material,
     // which reads best as a book.
     kind: SOURCE_KINDS.find((option) => option === body.kind) ?? 'book',
+    // Stored, so renaming the material does not lose the chapter it covers.
+    chapter: clean(body.chapter, 120),
   }
 }
 
@@ -389,7 +391,7 @@ const taskColumns =
 const noteColumns = 'id, subject_id, title, body, created_at, updated_at'
 const plannerColumns = 'id, date, title, done, created_at'
 const sourceColumns =
-  'id, subject_id, kind, title, origin, body, created_at, updated_at'
+  'id, subject_id, kind, chapter, title, origin, body, created_at, updated_at'
 const messageColumns =
   'id, subject_id, role, body, citations, created_at'
 const actionColumns = 'id, name, prompt, created_at, updated_at'
@@ -483,14 +485,14 @@ const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 const EXTRACT_PATH = '/api/library/extract'
 const MAX_EXTRACT_BYTES = 25 * 1024 * 1024
 const MAX_IMPORT_STATEMENTS = 5_000
-const BACKUP_VERSION = 6
+const BACKUP_VERSION = 7
 /** How many missed cards one practice session hands out. */
 const PRACTICE_LIMIT = 20
 /**
  * Older files are still read: a version 2 file carries no review history, and
  * a version 3 file carries no timed minutes.
  */
-const IMPORT_VERSIONS = [2, 3, 4, 5, BACKUP_VERSION]
+const IMPORT_VERSIONS = [2, 3, 4, 5, 6, BACKUP_VERSION]
 const MAX_TIME = 9_000_000_000_000
 const MAX_LIBRARY_BODY = 8_000
 const MAX_CHAPTER = 200
@@ -1929,13 +1931,14 @@ export function createApp(
       statements.push(
         db
           .prepare(
-            'INSERT INTO sources (id, owner_sub, subject_id, kind, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO sources (id, owner_sub, subject_id, kind, chapter, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
             source.id,
             owner,
             resolveSubject(source.input.subjectId),
             source.input.kind,
+            source.input.chapter,
             source.input.title,
             source.input.origin,
             source.input.body,
@@ -3088,13 +3091,14 @@ export function createApp(
     const now = Date.now()
     const row = await db
       .prepare(
-        `INSERT INTO sources (id, owner_sub, subject_id, kind, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${sourceColumns}`,
+        `INSERT INTO sources (id, owner_sub, subject_id, kind, chapter, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${sourceColumns}`,
       )
       .bind(
         crypto.randomUUID(),
         c.get('owner'),
         input.subjectId,
         input.kind,
+        input.chapter,
         input.title,
         input.origin,
         input.body,
@@ -3119,11 +3123,12 @@ export function createApp(
       return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
-        `UPDATE sources SET subject_id = ?, kind = ?, title = ?, origin = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${sourceColumns}`,
+        `UPDATE sources SET subject_id = ?, kind = ?, chapter = ?, title = ?, origin = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${sourceColumns}`,
       )
       .bind(
         input.subjectId,
         input.kind,
+        input.chapter,
         input.title,
         input.origin,
         input.body,

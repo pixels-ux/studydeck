@@ -117,6 +117,7 @@ const schema = [
     origin TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'book',
+    chapter TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -520,6 +521,13 @@ async function addColumns(db: SqlDatabase): Promise<void> {
   } finally {
     await db.prepare('PRAGMA foreign_keys = ON').run()
   }
+
+  // Material written before a chapter was stored beside it was matched by its
+  // title, so the title it already had is the chapter it was filed under.
+  if (pending.some((item) => item.table === 'sources'))
+    await db
+      .prepare("UPDATE sources SET chapter = title WHERE chapter = ''")
+      .run()
 }
 
 const ready = new WeakMap<SqlDatabase, Promise<void>>()
@@ -681,6 +689,7 @@ export type SourceRow = {
   origin: string
   body: string
   kind: string
+  chapter: string
   created_at: number
   updated_at: number
 }
@@ -691,6 +700,7 @@ export const mapSource = (row: SourceRow): Source => ({
   origin: row.origin,
   body: row.body,
   kind: row.kind as SourceKind,
+  chapter: row.chapter,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })

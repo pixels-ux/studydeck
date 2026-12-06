@@ -459,6 +459,7 @@ export function WorkspaceProvider({
             origin: gone.origin,
             body: gone.body,
             kind: gone.kind,
+            chapter: gone.chapter,
           }).then(() => undefined),
         )
     },

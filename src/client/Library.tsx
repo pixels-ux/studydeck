@@ -29,7 +29,11 @@ const emptyDraft: SourceInput = {
   origin: 'Pasted',
   body: '',
   kind: 'book',
+  chapter: '',
 }
+
+/** The form the Syllabus opens when a chapter has no material yet. */
+type ChapterSeed = { subjectId: string | null; chapter: string; kind: SourceKind }
 
 /** The three references, named the way a student would say them. */
 const REFERENCES: { value: SourceKind | 'all'; label: string }[] = [
@@ -38,6 +42,16 @@ const REFERENCES: { value: SourceKind | 'all'; label: string }[] = [
   { value: 'book', label: 'Supplementary books' },
   { value: 'notes', label: 'My class notes' },
 ]
+
+/** A row written back as an input, with no field forgotten. */
+const sourceInput = (source: Source): SourceInput => ({
+  subjectId: source.subjectId,
+  title: source.title,
+  origin: source.origin,
+  body: source.body,
+  kind: source.kind,
+  chapter: source.chapter,
+})
 
 const KIND_LABEL: Record<SourceKind, string> = {
   ncert: 'NCERT',
@@ -109,6 +123,9 @@ export default function Library({
   const [searching, setSearching] = useState(false)
   /** Which reference the list shows and the answers read. */
   const [reference, setReference] = useState<SourceKind | 'all'>('all')
+  /** The item whose title is being edited in place. */
+  const [renaming, setRenaming] = useState('')
+  const [renameValue, setRenameValue] = useState('')
 
   const scopeId = scope || null
   const subjectName = (id: string | null) =>
@@ -148,6 +165,32 @@ export default function Library({
   const ready = data.ai.enabled && materialHere
 
   // The search box opens one item: its subject is shown and its title filtered.
+  // A chapter pressed on the Syllabus opens this form filled in for it.
+  useEffect(() => {
+    const raw = sessionStorage.getItem('studydeck:newMaterial')
+    if (!raw) return
+    sessionStorage.removeItem('studydeck:newMaterial')
+    try {
+      const seed = JSON.parse(raw) as Partial<ChapterSeed>
+      setAdding(true)
+      setDraft({
+        ...emptyDraft,
+        subjectId: seed.subjectId ?? null,
+        chapter: seed.chapter ?? '',
+        kind: seed.kind ?? 'ncert',
+        title: seed.chapter ?? '',
+        origin: seed.kind === 'ncert' ? 'NCERT' : 'Pasted',
+      })
+      window.setTimeout(() => {
+        document
+          .querySelector('form.source-form')
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }, 80)
+    } catch {
+      // A malformed seed just means the form opens empty.
+    }
+  }, [])
+
   useEffect(() => {
     if (!focus) return
     const source = data.sources.find((item) => item.id === focus)
@@ -268,6 +311,23 @@ export default function Library({
       setError(e instanceof Error ? e.message : 'Could not add that material.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** A title change keeps the chapter the material is filed under. */
+  async function rename(event: FormEvent<HTMLFormElement>, source: Source) {
+    event.preventDefault()
+    const title = renameValue.trim().slice(0, 120)
+    if (!title || title === source.title) {
+      setRenaming('')
+      return
+    }
+    setError('')
+    try {
+      await saveSource({ ...sourceInput(source), title }, source.id)
+      setRenaming('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not rename that material.')
     }
   }
 
@@ -543,19 +603,27 @@ export default function Library({
                   <option value="notes">My class notes</option>
                 </select>
               </label>
-              {draft.kind === 'ncert' && draftChapters.length ? (
+              {draftChapters.length ? (
                 <label className="field">
                   <span>Chapter</span>
                   <select
-                    value={
-                      draftChapters.includes(draft.title) ? draft.title : ''
-                    }
+                    value={draft.chapter}
                     onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        title: event.target.value || current.title,
-                        origin: 'NCERT',
-                      }))
+                      setDraft((current) => {
+                        const chapter = event.target.value
+                        return {
+                          ...current,
+                          chapter,
+                          // The title is what the list shows; a title the
+                          // student wrote themselves is left alone.
+                          title:
+                            !current.title.trim() || current.title === current.chapter
+                              ? chapter
+                              : current.title,
+                          origin:
+                            current.kind === 'ncert' ? 'NCERT' : current.origin,
+                        }
+                      })
                     }
                   >
                     <option value="">Whole book</option>
@@ -708,7 +776,30 @@ export default function Library({
                       className="dot"
                       style={{ background: subjectColor(source.subjectId) }}
                     />
-                    <strong>{source.title}</strong>
+                    {renaming === source.id ? (
+                      <form
+                        className="source-rename"
+                        onSubmit={(event) => void rename(event, source)}
+                      >
+                        <input
+                          value={renameValue}
+                          maxLength={120}
+                          aria-label="Material title"
+                          autoFocus
+                          onChange={(event) => setRenameValue(event.target.value)}
+                        />
+                        <button className="btn primary small">Save</button>
+                        <button
+                          type="button"
+                          className="btn ghost small"
+                          onClick={() => setRenaming('')}
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <strong>{source.title}</strong>
+                    )}
                     <span className={`source-kind kind-${source.kind}`}>
                       {KIND_LABEL[source.kind]}
                     </span>
@@ -767,6 +858,15 @@ export default function Library({
                       onClick={() => void transform(source, 'slides')}
                     >
                       {working === `${source.id}:slides` ? 'Making slides…' : 'Slides'}
+                    </button>
+                    <button
+                      className="btn ghost small"
+                      onClick={() => {
+                        setRenaming(source.id)
+                        setRenameValue(source.title)
+                      }}
+                    >
+                      Rename
                     </button>
                     <button
                       className="btn danger small"

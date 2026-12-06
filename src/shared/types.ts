@@ -125,6 +125,8 @@ export type Source = {
   origin: string
   body: string
   kind: SourceKind
+  /** The syllabus chapter this material covers, '' when it is not tied to one. */
+  chapter: string
   createdAt: number
   updatedAt: number
 }
@@ -135,6 +137,7 @@ export type SourceInput = {
   origin: string
   body: string
   kind: SourceKind
+  chapter: string
 }
 
 /** A material item an answer leaned on, numbered as the model saw it. */

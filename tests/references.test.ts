@@ -85,13 +85,52 @@ test('a piece can be moved to another reference, and comes back in a backup', as
   expect((await moved.json()).source.kind).toBe('ncert')
 
   const file = await (await call('/api/export')).json()
-  expect(file.version).toBe(6)
+  expect(file.version).toBe(7)
   expect(file.notebooks[0].sources[0].kind).toBe('ncert')
 
   const restored = make()
   const imported = await restored.call('/api/import', 'POST', file)
   expect(imported.status).toBe(200)
   expect((await restored.data()).sources[0]!.kind).toBe('ncert')
+})
+
+test('a chapter is stored on the material, so a rename keeps it', async () => {
+  const { call, data } = make()
+  const created = await call('/api/sources', 'POST', {
+    subjectId: null,
+    title: 'Light – Reflection and Refraction',
+    origin: 'NCERT',
+    body: 'The mirror formula and the sign convention.',
+    kind: 'ncert',
+    chapter: 'Light – Reflection and Refraction',
+  })
+  const source = (await created.json()).source
+  expect(source.chapter).toBe('Light – Reflection and Refraction')
+
+  // The student renames their own copy of the chapter.
+  const renamed = await call(`/api/sources/${source.id}`, 'PATCH', {
+    subjectId: null,
+    title: 'My summary of light',
+    origin: source.origin,
+    body: source.body,
+    kind: 'ncert',
+    chapter: source.chapter,
+  })
+  expect(renamed.status).toBe(200)
+  const after = (await renamed.json()).source
+  expect(after.title).toBe('My summary of light')
+  expect(after.chapter).toBe('Light – Reflection and Refraction')
+
+  // And the chapter travels with the item in a backup.
+  const file = await (await call('/api/export')).json()
+  expect(file.notebooks[0].sources[0].chapter).toBe(
+    'Light – Reflection and Refraction',
+  )
+  const restored = make()
+  await restored.call('/api/import', 'POST', file)
+  expect((await restored.data()).sources[0]!.chapter).toBe(
+    'Light – Reflection and Refraction',
+  )
 })
 
 test('a backup written before references still imports, as books', async () => {

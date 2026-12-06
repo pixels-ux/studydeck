@@ -416,6 +416,7 @@ export default function Shell() {
                       : null
                   }
                   onFocused={clearFocus}
+                  onNavigate={go}
                 />
               )}
               {tab === 'notes' && (

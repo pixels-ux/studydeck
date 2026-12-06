@@ -2423,8 +2423,9 @@ code {
   .task-form .btn {
     width: 100%;
   }
-  .ask-form {
-    flex-direction: column;
+  /* The button stays beside the field; a phone has room for both. */
+  .ask-form input {
+    min-width: 0;
   }
   .land-actions .btn {
     width: 100%;
@@ -4661,6 +4662,55 @@ a.btn {
     right: 12px;
     bottom: 12px;
     transform: none;
+    max-width: none;
+  }
+}
+
+/* Choosing which reference to read: NCERT, a book, class notes. */
+.reference-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin: 10px 0;
+}
+
+.reference-row .search {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+}
+
+.reference-row .field {
+  margin: 0;
+  min-width: 190px;
+}
+
+.reference-pick {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.source-kind {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.source-kind.kind-ncert {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (max-width: 520px) {
+  .reference-pick,
+  .reference-row .field {
+    flex: 1 1 100%;
     max-width: none;
   }
 }

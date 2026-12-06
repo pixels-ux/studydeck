@@ -30,6 +30,7 @@ import type {
   LibrarySearchHit,
   ReviewResult,
   SourceInput,
+  SourceKind,
   SubjectInput,
   TaskInput,
 } from '../shared/types'
@@ -137,6 +138,8 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const KINDS: EntryKind[] = ['class', 'study', 'exam', 'break']
 const PLANS: Plan[] = ['regular', 'intensive']
 const PRIORITIES: Priority[] = ['low', 'normal', 'high']
+/** The three references the Library keeps: NCERT, books, class notes. */
+const SOURCE_KINDS: SourceKind[] = ['ncert', 'book', 'notes']
 
 const clean = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
@@ -296,6 +299,9 @@ function parseSource(body: Record<string, unknown>): SourceInput | null {
     title,
     origin: clean(body.origin, 120) || 'Pasted',
     body: sourceBody,
+    // A row written before references existed was brought in as material,
+    // which reads best as a book.
+    kind: SOURCE_KINDS.find((option) => option === body.kind) ?? 'book',
   }
 }
 
@@ -383,7 +389,7 @@ const taskColumns =
 const noteColumns = 'id, subject_id, title, body, created_at, updated_at'
 const plannerColumns = 'id, date, title, done, created_at'
 const sourceColumns =
-  'id, subject_id, title, origin, body, created_at, updated_at'
+  'id, subject_id, kind, title, origin, body, created_at, updated_at'
 const messageColumns =
   'id, subject_id, role, body, citations, created_at'
 const actionColumns = 'id, name, prompt, created_at, updated_at'
@@ -477,14 +483,14 @@ const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 const EXTRACT_PATH = '/api/library/extract'
 const MAX_EXTRACT_BYTES = 25 * 1024 * 1024
 const MAX_IMPORT_STATEMENTS = 5_000
-const BACKUP_VERSION = 5
+const BACKUP_VERSION = 6
 /** How many missed cards one practice session hands out. */
 const PRACTICE_LIMIT = 20
 /**
  * Older files are still read: a version 2 file carries no review history, and
  * a version 3 file carries no timed minutes.
  */
-const IMPORT_VERSIONS = [2, 3, 4, BACKUP_VERSION]
+const IMPORT_VERSIONS = [2, 3, 4, 5, BACKUP_VERSION]
 const MAX_TIME = 9_000_000_000_000
 const MAX_LIBRARY_BODY = 8_000
 const MAX_CHAPTER = 200
@@ -1923,12 +1929,13 @@ export function createApp(
       statements.push(
         db
           .prepare(
-            'INSERT INTO sources (id, owner_sub, subject_id, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO sources (id, owner_sub, subject_id, kind, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
             source.id,
             owner,
             resolveSubject(source.input.subjectId),
+            source.input.kind,
             source.input.title,
             source.input.origin,
             source.input.body,
@@ -2847,15 +2854,23 @@ export function createApp(
   async function librarySources(
     owner: string,
     subjectId: string | null,
+    reference: SourceKind | 'all' = 'all',
   ): Promise<SourceRow[]> {
+    // The student chooses what to consult: NCERT alone, a book, their class
+    // notes, or everything they have.
+    const kind = reference === 'all' ? '' : ' AND kind = ?'
     const rows = await db
       .prepare(
-        `SELECT ${sourceColumns} FROM sources WHERE owner_sub = ? AND subject_id IS ? ORDER BY updated_at DESC LIMIT 300`,
+        `SELECT ${sourceColumns} FROM sources WHERE owner_sub = ? AND subject_id IS ?${kind} ORDER BY updated_at DESC LIMIT 300`,
       )
-      .bind(owner, subjectId)
+      .bind(owner, subjectId, ...(reference === 'all' ? [] : [reference]))
       .all<SourceRow>()
     return rows.results
   }
+
+  /** Which reference an answer or a transformation may read. */
+  const referenceOf = (body: Record<string, unknown> | null) =>
+    SOURCE_KINDS.find((option) => option === body?.reference) ?? 'all'
 
   /** Cut every row into paragraphs once, for retrieval and search. */
   const chunksOf = (rows: SourceRow[]) =>
@@ -2910,12 +2925,13 @@ export function createApp(
     const now = Date.now()
     const row = await db
       .prepare(
-        `INSERT INTO sources (id, owner_sub, subject_id, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${sourceColumns}`,
+        `INSERT INTO sources (id, owner_sub, subject_id, kind, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${sourceColumns}`,
       )
       .bind(
         crypto.randomUUID(),
         c.get('owner'),
         input.subjectId,
+        input.kind,
         input.title,
         input.origin,
         input.body,
@@ -2940,10 +2956,11 @@ export function createApp(
       return c.json({ error: 'Subject not found.' }, 404)
     const row = await db
       .prepare(
-        `UPDATE sources SET subject_id = ?, title = ?, origin = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${sourceColumns}`,
+        `UPDATE sources SET subject_id = ?, kind = ?, title = ?, origin = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${sourceColumns}`,
       )
       .bind(
         input.subjectId,
+        input.kind,
         input.title,
         input.origin,
         input.body,
@@ -2996,10 +3013,16 @@ export function createApp(
     const owner = c.get('owner')
     const { provider } = await effectiveProvider(db, env, owner)
     if (!provider) return c.json({ error: AI_SETUP }, 503)
-    const rows = await librarySources(owner, subjectId)
+    const reference = referenceOf(body)
+    const rows = await librarySources(owner, subjectId, reference)
     if (!rows.length)
       return c.json(
-        { error: 'Add some material first. Answers come from what you add.' },
+        {
+          error:
+            reference === 'all'
+              ? 'Add some material first. Answers come from what you add.'
+              : 'Nothing of that kind here yet. Add it, or ask across all your references.',
+        },
         400,
       )
     const chunks = chunksOf(rows)
@@ -3130,11 +3153,14 @@ export function createApp(
         .bind(subjectId, owner)
         .first<{ id: string; name: string }>()
       if (!subject) return c.json({ error: 'Subject not found.' }, 404)
+      const reference = referenceOf(body)
       const rows = await db
         .prepare(
-          `SELECT ${sourceColumns} FROM sources WHERE owner_sub = ? AND subject_id = ? ORDER BY updated_at DESC LIMIT 40`,
+          `SELECT ${sourceColumns} FROM sources WHERE owner_sub = ? AND subject_id = ?${
+            reference === 'all' ? '' : ' AND kind = ?'
+          } ORDER BY updated_at DESC LIMIT 40`,
         )
-        .bind(owner, subject.id)
+        .bind(owner, subject.id, ...(reference === 'all' ? [] : [reference]))
         .all<SourceRow>()
       if (!rows.results.length)
         return c.json(

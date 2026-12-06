@@ -1,4 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { unitsFor } from '../shared/curriculum'
 import type {
   Citation,
   LibraryMessage,
@@ -6,6 +7,7 @@ import type {
   Note,
   Source,
   SourceInput,
+  SourceKind,
 } from '../shared/types'
 import { api } from './api'
 import Prose from './Prose'
@@ -26,6 +28,21 @@ const emptyDraft: SourceInput = {
   title: '',
   origin: 'Pasted',
   body: '',
+  kind: 'book',
+}
+
+/** The three references, named the way a student would say them. */
+const REFERENCES: { value: SourceKind | 'all'; label: string }[] = [
+  { value: 'all', label: 'All references' },
+  { value: 'ncert', label: 'NCERT book' },
+  { value: 'book', label: 'Supplementary books' },
+  { value: 'notes', label: 'My class notes' },
+]
+
+const KIND_LABEL: Record<SourceKind, string> = {
+  ncert: 'NCERT',
+  book: 'Book',
+  notes: 'Class notes',
 }
 
 /** One chip per material item, numbered as the answer cited it. */
@@ -90,6 +107,8 @@ export default function Library({
   const [searchQuery, setSearchQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [searching, setSearching] = useState(false)
+  /** Which reference the list shows and the answers read. */
+  const [reference, setReference] = useState<SourceKind | 'all'>('all')
 
   const scopeId = scope || null
   const subjectName = (id: string | null) =>
@@ -103,8 +122,18 @@ export default function Library({
     (source) => scope && source.subjectId === scope,
   ).length
 
+  const classLevel = data.profile?.classLevel ?? 10
+  const draftChapters = draft.subjectId
+    ? unitsFor(
+        classLevel,
+        data.subjects.find((subject) => subject.id === draft.subjectId)?.name ??
+          '',
+      )
+    : []
+
   const sources = data.sources.filter((source) => {
     if (scope && source.subjectId !== scope) return false
+    if (reference !== 'all' && source.kind !== reference) return false
     if (!filter.trim()) return true
     return `${source.title} ${source.body}`
       .toLowerCase()
@@ -264,7 +293,7 @@ export default function Library({
     try {
       const result = await api<AskResult>('/api/library/ask', {
         method: 'POST',
-        body: { question: text, subjectId: scopeId },
+        body: { question: text, subjectId: scopeId, reference },
       })
       appendLibrary([result.student, result.reply])
       setAiRemaining(result.remaining)
@@ -499,6 +528,46 @@ export default function Library({
                 </select>
               </label>
               <label className="field">
+                <span>Reference</span>
+                <select
+                  value={draft.kind}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      kind: event.target.value as SourceKind,
+                    }))
+                  }
+                >
+                  <option value="ncert">NCERT book</option>
+                  <option value="book">Supplementary book</option>
+                  <option value="notes">My class notes</option>
+                </select>
+              </label>
+              {draft.kind === 'ncert' && draftChapters.length ? (
+                <label className="field">
+                  <span>Chapter</span>
+                  <select
+                    value={
+                      draftChapters.includes(draft.title) ? draft.title : ''
+                    }
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        title: event.target.value || current.title,
+                        origin: 'NCERT',
+                      }))
+                    }
+                  >
+                    <option value="">Whole book</option>
+                    {draftChapters.map((unit) => (
+                      <option key={unit} value={unit}>
+                        {unit}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="field">
                 <span>
                   {extracting
                     ? 'Reading that file…'
@@ -601,13 +670,29 @@ export default function Library({
             </>
           ) : null}
 
-          <input
-            className="search"
-            value={filter}
-            placeholder="Filter by title or text…"
-            aria-label="Filter your material"
-            onChange={(event) => setFilter(event.target.value)}
-          />
+          <div className="reference-row">
+            <input
+              className="search"
+              value={filter}
+              placeholder="Filter by title or text…"
+              aria-label="Filter your material"
+              onChange={(event) => setFilter(event.target.value)}
+            />
+            <select
+              className="reference-pick"
+              value={reference}
+              aria-label="Reference to show"
+              onChange={(event) =>
+                setReference(event.target.value as SourceKind | 'all')
+              }
+            >
+              {REFERENCES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
           {sources.length === 0 ? (
             <p className="empty-line">
               {data.sources.length
@@ -624,6 +709,9 @@ export default function Library({
                       style={{ background: subjectColor(source.subjectId) }}
                     />
                     <strong>{source.title}</strong>
+                    <span className={`source-kind kind-${source.kind}`}>
+                      {KIND_LABEL[source.kind]}
+                    </span>
                     <span className="count">
                       {subjectName(source.subjectId)}
                     </span>
@@ -692,12 +780,13 @@ export default function Library({
             </ul>
           )}
           <p className="fineprint">
-            Material is cut into paragraphs and matched by keyword, so nothing is
-            sent anywhere to be indexed. A summary, practice questions, flashcards
-            or a slide outline is saved into Notes, where you can edit it. Choose a
-            subject under <strong>Work from</strong> and the flashcards or slides
-            cover all of that subject's material together. Open a flashcard or
-            slide note and press <strong>Revise</strong> to work through it.
+            Your <strong>NCERT book</strong> is the main reference; supplementary
+            books and your class notes sit beside it, and{' '}
+            <strong>Read from</strong> decides which one a question or a set of
+            questions may use. Material is matched by keyword, so nothing is sent
+            anywhere to be indexed. A summary or practice questions from a subject
+            covers all of that subject's material. Open a flashcard or slide note
+            and press <strong>Revise</strong> to work through it.
           </p>
         </section>
 
@@ -729,7 +818,11 @@ export default function Library({
           {messages.length === 0 && !pending ? (
             <p className="empty-line">
               {materialHere
-                ? `Ask something ${scopeName} should answer, like “Explain the light reactions simply.”`
+                ? `Ask something ${scopeName} should answer from ${
+                    reference === 'all'
+                      ? 'any of your references'
+                      : `your ${KIND_LABEL[reference].toLowerCase()}`
+                  }, like “Explain the light reactions simply.”`
                 : 'Add material first. Answers come from what you add.'}
             </p>
           ) : (
@@ -755,6 +848,24 @@ export default function Library({
             </ol>
           )}
 
+          <div className="reference-row">
+            <label className="field">
+              <span>Read from</span>
+              <select
+                value={reference}
+                aria-label="Reference to answer from"
+                onChange={(event) =>
+                  setReference(event.target.value as SourceKind | 'all')
+                }
+              >
+                {REFERENCES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <form
             className="ask-form"
             onSubmit={(event) => {

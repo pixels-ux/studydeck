@@ -1,4 +1,5 @@
 import type {
+  SourceKind,
   AiAction,
   Citation,
   DayCoaching,
@@ -115,6 +116,7 @@ const schema = [
     title TEXT NOT NULL,
     origin TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'book',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   )`,
@@ -678,6 +680,7 @@ export type SourceRow = {
   title: string
   origin: string
   body: string
+  kind: string
   created_at: number
   updated_at: number
 }
@@ -687,6 +690,7 @@ export const mapSource = (row: SourceRow): Source => ({
   title: row.title,
   origin: row.origin,
   body: row.body,
+  kind: row.kind as SourceKind,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })

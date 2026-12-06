@@ -113,6 +113,10 @@ export type SyllabusTick = {
 }
 
 /** One piece of study material the student brings in: a chapter, an article. */
+/** What a piece of material is: the NCERT book, a supplementary book, or the
+ * student's own class notes. The Library keeps all three side by side. */
+export type SourceKind = 'ncert' | 'book' | 'notes'
+
 export type Source = {
   id: string
   subjectId: string | null
@@ -120,6 +124,7 @@ export type Source = {
   /** Where it came from, e.g. "Pasted" or a file name. */
   origin: string
   body: string
+  kind: SourceKind
   createdAt: number
   updatedAt: number
 }
@@ -129,6 +134,7 @@ export type SourceInput = {
   title: string
   origin: string
   body: string
+  kind: SourceKind
 }
 
 /** A material item an answer leaned on, numbered as the model saw it. */

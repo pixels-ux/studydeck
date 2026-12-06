@@ -171,7 +171,7 @@ test('a backup restores every notebook it holds', async () => {
   const owner = scopedOwner(sourceData.notebookId)
   await seed(source.db, owner)
   const file = await backupOf(source.db)
-  expect(file.version).toBe(5)
+  expect(file.version).toBe(6)
   expect(file.notebooks).toHaveLength(1)
 
   const target = harness()
@@ -451,7 +451,7 @@ test('a file that is not a whole backup is refused', async () => {
   const target = harness()
   for (const body of [
     { app: 'Somewhere else', version: 1 },
-    { app: 'Studydeck', version: 5 },
+    { app: 'Studydeck', version: 7 },
     { app: 'Studydeck', version: 2, notebooks: [] },
     { app: 'Studydeck', version: 2, notebooks: [{ notebook: { id: 'x' } }] },
     { app: 'Studydeck', version: 1, entries: 'everything' },

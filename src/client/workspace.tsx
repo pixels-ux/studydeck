@@ -28,7 +28,7 @@ import type {
   TaskInput,
   WorkspaceData,
 } from '../shared/types'
-import { api, rememberNotebook } from './api'
+import { api, ApiError, rememberNotebook } from './api'
 
 export type Workspace = {
   data: WorkspaceData
@@ -371,21 +371,38 @@ export function WorkspaceProvider({
   const deleteNote = useCallback(
     async (id: string) => {
       const gone = data.notes.find((note) => note.id === id) ?? null
-      await api<{ ok: boolean }>(`/api/notes/${id}`, { method: 'DELETE' })
+      // The delete hands back the deck with its schedule, so the undo can put
+      // every card back on the day it had earned.
+      const removed = await api<{ ok: boolean; kept: unknown }>(
+        `/api/notes/${id}`,
+        { method: 'DELETE' },
+      )
       setData((current) => ({
         ...current,
         notes: current.notes.filter((note) => note.id !== id),
       }))
       if (gone)
-        offerUndo(`Note “${gone.title}” deleted.`, () =>
-          saveNote({
-            subjectId: gone.subjectId,
-            title: gone.title,
-            body: gone.body,
-          }).then(() => undefined),
-        )
+        offerUndo(`Note “${gone.title}” deleted.`, async () => {
+          try {
+            await api('/api/notes/restore', {
+              method: 'POST',
+              body: { kept: removed.kept },
+            })
+          } catch (error) {
+            if (!(error instanceof ApiError)) throw error
+            await saveNote({
+              subjectId: gone.subjectId,
+              title: gone.title,
+              body: gone.body,
+            })
+            return
+          }
+          const next = await api<WorkspaceData>('/api/data')
+          setData(next)
+          bumpRevision()
+        })
     },
-    [data.notes, offerUndo, saveNote],
+    [bumpRevision, data.notes, offerUndo, saveNote],
   )
 
   const saveAction = useCallback(async (input: AiActionInput, id?: string) => {

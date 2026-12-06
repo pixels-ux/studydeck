@@ -24,6 +24,25 @@ type CardNoteRow = {
   body: string
 }
 
+export type ReviewLogRow = {
+  note_id: string
+  card_key: string
+  result: string
+  day: string
+  reviewed_at: number
+}
+
+/** The last answer, with what the card looked like before it. */
+export type ReviewUndoRow = ReviewLogRow & {
+  had_before: number
+  due_date: string
+  interval_days: number
+  ease: number
+  lapses: number
+  last_result: string
+  prev_reviewed_at: number
+}
+
 export type ReviewRow = {
   note_id: string
   card_key: string

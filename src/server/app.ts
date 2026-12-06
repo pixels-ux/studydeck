@@ -63,7 +63,7 @@ import {
 import { AiError, PROVIDER_IDS, PROVIDERS, providerFromSettings } from './providers.ts'
 import {
   gradeCard,
-  reviewAcross,
+  reviewAcross, type ReviewLogRow, type ReviewRow, type ReviewUndoRow,
   reviewDecks,
   reviewMistakes,
   reviewStats,
@@ -2834,18 +2834,181 @@ export function createApp(
       : c.json({ error: 'Note not found.' }, 404)
   })
 
+  /**
+   * Deletes a note. A deck's own rows go with it, and a copy of the deck, its
+   * schedule and the answers it logged is handed back to the client: the undo
+   * strip holds it for a few seconds, so nothing of a deleted deck is left in
+   * the database while it is still takeable back.
+   */
   app.delete('/api/notes/:id', async (c) => {
     const owner = c.get('owner')
     const id = c.req.param('id')
-    const removed = await db
-      .prepare('DELETE FROM study_notes WHERE id = ? AND owner_sub = ? RETURNING id')
+    const note = await db
+      .prepare(`SELECT ${noteColumns} FROM study_notes WHERE id = ? AND owner_sub = ?`)
       .bind(id, owner)
-      .first()
-    if (!removed) return c.json({ error: 'Note not found.' }, 404)
-    // A deck's review history goes when the deck does: its schedule, the
-    // answers it logged and the one the Review screen could still take back.
-    // The keys on those tables do it, so no path can forget the cleanup.
-    return c.json({ ok: true })
+      .first<NoteRow>()
+    if (!note) return c.json({ error: 'Note not found.' }, 404)
+
+    const [reviews, log, undo] = await Promise.all([
+      db
+        .prepare(
+          'SELECT card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at FROM card_reviews WHERE owner_sub = ? AND note_id = ?',
+        )
+        .bind(owner, id)
+        .all<ReviewRow>(),
+      db
+        .prepare(
+          'SELECT card_key, result, day, reviewed_at FROM review_log WHERE owner_sub = ? AND note_id = ?',
+        )
+        .bind(owner, id)
+        .all<ReviewLogRow>(),
+      db
+        .prepare(
+          'SELECT card_key, result, day, reviewed_at, had_before, due_date, interval_days, ease, lapses, last_result, prev_reviewed_at FROM review_undo WHERE owner_sub = ? AND note_id = ?',
+        )
+        .bind(owner, id)
+        .all<ReviewUndoRow>(),
+    ])
+    // The keys on those tables take the rows with the note.
+    await db
+      .prepare('DELETE FROM study_notes WHERE id = ? AND owner_sub = ?')
+      .bind(id, owner)
+      .run()
+    return c.json({
+      ok: true,
+      kept: { note, reviews: reviews.results, log: log.results, undo: undo.results },
+    })
+  })
+
+  /**
+   * Puts a deleted deck back, with its cards still on the days they earned.
+   * The copy came from the delete above, a few seconds ago; anything that does
+   * not read as a deck is refused rather than written.
+   */
+  app.post('/api/notes/restore', async (c) => {
+    const body = await readBody(c.req.raw)
+    const kept = body?.kept as
+      | {
+          note?: Record<string, unknown>
+          reviews?: unknown
+          log?: unknown
+          undo?: unknown
+        }
+      | undefined
+    const id = kept?.note ? identifier(kept.note.id) : null
+    const input = kept?.note ? parseNote(kept.note) : null
+    if (!id || !input)
+      return c.json({ error: 'That deck could not be put back.' }, 400)
+
+    const owner = c.get('owner')
+    const existing = await db
+      .prepare(`SELECT ${noteColumns} FROM study_notes WHERE id = ? AND owner_sub = ?`)
+      .bind(id, owner)
+      .first<NoteRow>()
+    // Undo pressed twice puts back the same deck, not a second one beside it.
+    if (existing) return c.json({ note: mapNote(existing) })
+
+    const subjectId =
+      input.subjectId &&
+      !(await missingSubject(db, owner, [input.subjectId]))
+        ? input.subjectId
+        : null
+    const now = Date.now()
+    const rows = (value: unknown) =>
+      (Array.isArray(value) ? value : [])
+        .filter((row): row is Record<string, unknown> =>
+          Boolean(row) && typeof row === 'object',
+        )
+        .slice(0, 500)
+    const asKey = (value: unknown) =>
+      typeof value === 'string' && /^[0-9a-z]{1,8}$/.test(value) ? value : ''
+    const asDay = (value: unknown) =>
+      typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''
+    const asNumber = (value: unknown, fallback: number) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : fallback
+    const asResult = (value: unknown) =>
+      REVIEW_RESULTS.find((option) => option === value) ?? ''
+
+    const statements = [
+      db
+        .prepare(
+          `INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          id,
+          owner,
+          subjectId,
+          input.title,
+          input.body,
+          asNumber(kept?.note?.created_at, now),
+          now,
+        ),
+      ...rows(kept?.reviews)
+        .filter((row) => asKey(row.card_key))
+        .map((row) =>
+          db
+            .prepare(
+              'INSERT OR REPLACE INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .bind(
+              owner,
+              id,
+              asKey(row.card_key),
+              asDay(row.due_date),
+              asNumber(row.interval_days, 0),
+              asNumber(row.ease, 250),
+              asNumber(row.lapses, 0),
+              asResult(row.last_result),
+              asNumber(row.reviewed_at, 0),
+            ),
+        ),
+      ...rows(kept?.log)
+        .filter((row) => asKey(row.card_key) && asResult(row.result))
+        .map((row) =>
+          db
+            .prepare(
+              'INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at) VALUES (?, ?, ?, ?, ?, ?)',
+            )
+            .bind(
+              owner,
+              id,
+              asKey(row.card_key),
+              asResult(row.result),
+              asDay(row.day),
+              asNumber(row.reviewed_at, now),
+            ),
+        ),
+      ...rows(kept?.undo)
+        .filter((row) => asKey(row.card_key) && asResult(row.result))
+        .map((row) =>
+          db
+            .prepare(
+              'INSERT OR REPLACE INTO review_undo (owner_sub, note_id, card_key, result, day, reviewed_at, had_before, due_date, interval_days, ease, lapses, last_result, prev_reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            )
+            .bind(
+              owner,
+              id,
+              asKey(row.card_key),
+              asResult(row.result),
+              asDay(row.day),
+              asNumber(row.reviewed_at, now),
+              asNumber(row.had_before, 0) ? 1 : 0,
+              asDay(row.due_date),
+              asNumber(row.interval_days, 0),
+              asNumber(row.ease, 250),
+              asNumber(row.lapses, 0),
+              asResult(row.last_result),
+              asNumber(row.prev_reviewed_at, 0),
+            ),
+        ),
+    ]
+    for (let index = 0; index < statements.length; index += 40)
+      await db.batch(statements.slice(index, index + 40))
+    const restored = await db
+      .prepare(`SELECT ${noteColumns} FROM study_notes WHERE id = ? AND owner_sub = ?`)
+      .bind(id, owner)
+      .first<NoteRow>()
+    return c.json({ note: mapNote(restored!) }, 201)
   })
 
   /* The library: material, search, grounded questions and transformations. */

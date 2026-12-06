@@ -4624,3 +4624,43 @@ a.btn {
 .note-item-head strong {
   flex: 0 1 auto;
 }
+
+/* The strip that takes a delete back, wherever it was made. */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 540px);
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 10px 30px rgba(16, 26, 21, 0.28);
+  font-size: 13px;
+}
+
+.undo-toast-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.undo-toast .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .undo-toast {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    transform: none;
+    max-width: none;
+  }
+}

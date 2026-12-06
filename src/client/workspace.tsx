@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -73,7 +74,20 @@ export type Workspace = {
   renameNotebook: (id: string, name: string) => Promise<void>
   deleteNotebook: (id: string) => Promise<void>
   setAiRemaining: (remaining: number) => void
+  /** The delete just made, so a mistaken tap can be taken back in place. */
+  undo: UndoOffer | null
+  dismissUndo: () => void
 }
+
+/** What the undo strip is offering: a label to show and how to put it back. */
+export type UndoOffer = {
+  id: string
+  label: string
+  restore: () => Promise<void>
+}
+
+/** How long the undo strip stays: long enough to notice, short enough to clear. */
+const UNDO_MS = 9_000
 
 const Context = createContext<Workspace | null>(null)
 
@@ -260,14 +274,48 @@ export function WorkspaceProvider({
     return result.task
   }, [bumpRevision])
 
-  const deleteTask = useCallback(async (id: string) => {
-    await api<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' })
-    setData((current) => ({
-      ...current,
-      tasks: current.tasks.filter((task) => task.id !== id),
-    }))
-    bumpRevision()
-  }, [bumpRevision])
+  const [undo, setUndo] = useState<UndoOffer | null>(null)
+  const undoTimer = useRef<number | null>(null)
+
+  /** One offer at a time: a second delete replaces the first. */
+  const offerUndo = useCallback(
+    (label: string, restore: () => Promise<void>) => {
+      if (undoTimer.current) window.clearTimeout(undoTimer.current)
+      setUndo({ id: crypto.randomUUID(), label, restore })
+      undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_MS)
+    },
+    [],
+  )
+
+  const dismissUndo = useCallback(() => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current)
+    undoTimer.current = null
+    setUndo(null)
+  }, [])
+
+  const deleteTask = useCallback(
+    async (id: string) => {
+      const gone = data.tasks.find((task) => task.id === id) ?? null
+      await api<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' })
+      setData((current) => ({
+        ...current,
+        tasks: current.tasks.filter((task) => task.id !== id),
+      }))
+      bumpRevision()
+      if (gone)
+        offerUndo(`Task “${gone.title}” deleted.`, () =>
+          saveTask({
+            subjectId: gone.subjectId,
+            title: gone.title,
+            dueDate: gone.dueDate,
+            priority: gone.priority,
+            details: gone.details,
+            done: gone.done,
+          }).then(() => undefined),
+        )
+    },
+    [bumpRevision, data.tasks, offerUndo, saveTask],
+  )
 
   const savePlannerItem = useCallback(
     async (input: PlannerInput, id?: string) => {
@@ -288,13 +336,25 @@ export function WorkspaceProvider({
     [],
   )
 
-  const deletePlannerItem = useCallback(async (id: string) => {
-    await api<{ ok: boolean }>(`/api/planner/${id}`, { method: 'DELETE' })
-    setData((current) => ({
-      ...current,
-      planner: current.planner.filter((item) => item.id !== id),
-    }))
-  }, [])
+  const deletePlannerItem = useCallback(
+    async (id: string) => {
+      const gone = data.planner.find((item) => item.id === id) ?? null
+      await api<{ ok: boolean }>(`/api/planner/${id}`, { method: 'DELETE' })
+      setData((current) => ({
+        ...current,
+        planner: current.planner.filter((item) => item.id !== id),
+      }))
+      if (gone)
+        offerUndo(`“${gone.title}” removed from the planner.`, () =>
+          savePlannerItem({
+            date: gone.date,
+            title: gone.title,
+            done: gone.done,
+          }).then(() => undefined),
+        )
+    },
+    [data.planner, offerUndo, savePlannerItem],
+  )
 
   const saveNote = useCallback(async (input: NoteInput, id?: string) => {
     const result = await api<{ note: Note }>(
@@ -308,13 +368,25 @@ export function WorkspaceProvider({
     return result.note
   }, [])
 
-  const deleteNote = useCallback(async (id: string) => {
-    await api<{ ok: boolean }>(`/api/notes/${id}`, { method: 'DELETE' })
-    setData((current) => ({
-      ...current,
-      notes: current.notes.filter((note) => note.id !== id),
-    }))
-  }, [])
+  const deleteNote = useCallback(
+    async (id: string) => {
+      const gone = data.notes.find((note) => note.id === id) ?? null
+      await api<{ ok: boolean }>(`/api/notes/${id}`, { method: 'DELETE' })
+      setData((current) => ({
+        ...current,
+        notes: current.notes.filter((note) => note.id !== id),
+      }))
+      if (gone)
+        offerUndo(`Note “${gone.title}” deleted.`, () =>
+          saveNote({
+            subjectId: gone.subjectId,
+            title: gone.title,
+            body: gone.body,
+          }).then(() => undefined),
+        )
+    },
+    [data.notes, offerUndo, saveNote],
+  )
 
   const saveAction = useCallback(async (input: AiActionInput, id?: string) => {
     const result = await api<{ action: AiAction }>(
@@ -354,13 +426,26 @@ export function WorkspaceProvider({
     return result.source
   }, [])
 
-  const deleteSource = useCallback(async (id: string) => {
-    await api<{ ok: boolean }>(`/api/sources/${id}`, { method: 'DELETE' })
-    setData((current) => ({
-      ...current,
-      sources: current.sources.filter((source) => source.id !== id),
-    }))
-  }, [])
+  const deleteSource = useCallback(
+    async (id: string) => {
+      const gone = data.sources.find((source) => source.id === id) ?? null
+      await api<{ ok: boolean }>(`/api/sources/${id}`, { method: 'DELETE' })
+      setData((current) => ({
+        ...current,
+        sources: current.sources.filter((source) => source.id !== id),
+      }))
+      if (gone)
+        offerUndo(`“${gone.title}” removed from the Library.`, () =>
+          saveSource({
+            subjectId: gone.subjectId,
+            title: gone.title,
+            origin: gone.origin,
+            body: gone.body,
+          } as SourceInput).then(() => undefined),
+        )
+    },
+    [data.sources, offerUndo, saveSource],
+  )
 
   const adoptNote = useCallback((note: Note) => {
     setData((current) => ({
@@ -484,6 +569,8 @@ export function WorkspaceProvider({
       renameNotebook,
       deleteNotebook,
       setAiRemaining,
+      undo,
+      dismissUndo,
     }),
     [
       data,
@@ -516,6 +603,8 @@ export function WorkspaceProvider({
       renameNotebook,
       deleteNotebook,
       setAiRemaining,
+      undo,
+      dismissUndo,
     ],
   )
 

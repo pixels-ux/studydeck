@@ -5,6 +5,7 @@ import Health from './Health'
 import Home from './Home'
 import Library from './Library'
 import Notes from './Notes'
+import UndoToast from './UndoToast'
 import RevisionSheet from './RevisionSheet'
 import Review from './Review'
 import Settings from './Settings'
@@ -443,6 +444,7 @@ export default function Shell() {
         </div>
       </div>
       <CommandSearch open={searchOpen} onClose={closeSearch} onPick={pick} />
+      <UndoToast />
     </div>
   )
 }

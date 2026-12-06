@@ -576,6 +576,12 @@ export default function Library({
                     setDraft((current) => ({
                       ...current,
                       subjectId: event.target.value || null,
+                      // A chapter belongs to the subject it was chosen from, so
+                      // switching subject drops it instead of filing this
+                      // material under another subject's chapter.
+                      chapter: '',
+                      title:
+                        current.title === current.chapter ? '' : current.title,
                     }))
                   }
                 >

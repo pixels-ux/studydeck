@@ -478,14 +478,16 @@ const SCHEMA_TABLES = schema.flatMap((sql) => {
  * a default, and no key can be one.
  */
 async function addColumns(db: SqlDatabase): Promise<void> {
-  const pending: { table: string; shared: string[] }[] = []
+  const pending: { table: string; shared: string[]; added: string[] }[] = []
   for (const { table, columns } of SCHEMA_TABLES) {
     const held = (
       await db.prepare(`PRAGMA table_info('${table}')`).all<{ name: string }>()
     ).results.map((column) => column.name)
-    if (columns.every((name) => held.includes(name))) continue
+    const added = columns.filter((name) => !held.includes(name))
+    if (added.length === 0) continue
     pending.push({
       table,
+      added,
       shared: columns.filter((name) => held.includes(name)),
     })
   }
@@ -523,11 +525,15 @@ async function addColumns(db: SqlDatabase): Promise<void> {
   }
 
   // Material written before a chapter was stored beside it was matched by its
-  // title, so the title it already had is the chapter it was filed under.
-  if (pending.some((item) => item.table === 'sources'))
-    await db
-      .prepare("UPDATE sources SET chapter = title WHERE chapter = ''")
-      .run()
+  // title, so the title it already had is the chapter it was filed under. Only
+  // when the chapter is the column this pass adds: a rebuild for any other
+  // reason must leave a chapter the student cleared as it is.
+  if (
+    pending.some(
+      (item) => item.table === 'sources' && item.added.includes('chapter'),
+    )
+  )
+    await db.prepare("UPDATE sources SET chapter = title WHERE chapter = ''").run()
 }
 
 const ready = new WeakMap<SqlDatabase, Promise<void>>()

@@ -18,6 +18,32 @@ const OLDER_TASKS = `CREATE TABLE tasks (
     created_at INTEGER NOT NULL
   )`
 
+/** `sources` from before it stored the chapter its title was matched by. */
+const OLDER_SOURCES = `CREATE TABLE sources (
+    id TEXT PRIMARY KEY,
+    owner_sub TEXT NOT NULL,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'book',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`
+
+/** `sources` that carries the chapter but is short of the kind. */
+const SOURCES_WITHOUT_KIND = `CREATE TABLE sources (
+    id TEXT PRIMARY KEY,
+    owner_sub TEXT NOT NULL,
+    subject_id TEXT REFERENCES subjects(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    chapter TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`
+
 /** `day_logs` from before the AI brief; it carries no key at all. */
 const OLDER_DAY_LOGS = `CREATE TABLE day_logs (
     owner_sub TEXT NOT NULL,
@@ -120,4 +146,79 @@ test('a file written before a column existed gets it, and keeps its rows', async
   ).toEqual([])
   second.close()
   rmSync(folder, { recursive: true, force: true })
+})
+
+test('the chapter backfill runs only when the chapter column is added', async () => {
+  /** A workspace whose `sources` is put back an older shape, reopened so the
+   * schema rebuilds it, and each row's stored chapter as it ends up. */
+  const chaptersAfter = async (
+    ddl: string,
+    columns: string,
+    rows: { id: string; title: string; chapter?: string }[],
+  ) => {
+    const folder = mkdtempSync(join(tmpdir(), 'studydeck-backfill-'))
+    const file = join(folder, 'studydeck.db')
+    const first = openDatabase(file)
+    await createApp(first, {}).request('http://localhost/api/data')
+    const owner = scopedOwner(
+      (
+        await first.prepare('SELECT id FROM notebooks LIMIT 1').first<{ id: string }>()
+      )!.id,
+    )
+    await first.prepare('DROP TABLE sources').run()
+    await first.prepare(ddl).run()
+    for (const row of rows) {
+      const values = [
+        `'${row.id}'`,
+        '?',
+        `'${row.title}'`,
+        "''",
+        "'body'",
+        ...(row.chapter === undefined ? [] : [`'${row.chapter}'`]),
+        '1',
+        '1',
+      ]
+      await first
+        .prepare(`INSERT INTO sources (${columns}) VALUES (${values.join(', ')})`)
+        .bind(owner)
+        .run()
+    }
+    first.close()
+
+    const second = openDatabase(file)
+    await createApp(second, {}).request('http://localhost/api/data')
+    const chapters = Object.fromEntries(
+      (
+        await second
+          .prepare('SELECT id, chapter FROM sources ORDER BY id')
+          .all<{ id: string; chapter: string }>()
+      ).results.map((row) => [row.id, row.chapter]),
+    )
+    second.close()
+    rmSync(folder, { recursive: true, force: true })
+    return chapters
+  }
+
+  // Material from before chapters were stored was matched by its title, so the
+  // title it already had is the chapter it was filed under.
+  expect(
+    await chaptersAfter(
+      OLDER_SOURCES,
+      'id, owner_sub, title, origin, body, created_at, updated_at',
+      [{ id: 's0', title: 'Electricity' }],
+    ),
+  ).toEqual({ s0: 'Electricity' })
+
+  // A rebuild for any other column is not the migration: a chapter the student
+  // cleared stays cleared, and one already stored is untouched.
+  expect(
+    await chaptersAfter(
+      SOURCES_WITHOUT_KIND,
+      'id, owner_sub, title, origin, body, chapter, created_at, updated_at',
+      [
+        { id: 's0', title: 'Electricity', chapter: '' },
+        { id: 's1', title: 'Life Processes', chapter: 'Life Processes' },
+      ],
+    ),
+  ).toEqual({ s0: '', s1: 'Life Processes' })
 })

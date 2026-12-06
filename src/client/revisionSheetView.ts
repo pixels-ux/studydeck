@@ -15,6 +15,7 @@ export const REVISION_STATUS: Record<
 > = {
   behind: { label: 'Behind', bar: '#b25b3a' },
   watch: { label: 'Watch', bar: '#c98a2b' },
+  steady: { label: 'On pace', bar: '#3d5e78' },
   clear: { label: 'Clear', bar: '#3f6b52' },
 }
 

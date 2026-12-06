@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import type { WorkspaceData } from '../src/shared/types'
 import { subjectHealth } from '../src/client/subjectHealth'
 import { addDays } from '../src/client/dates'
+import { unitsFor } from '../src/shared/curriculum'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
 import { localToday } from '../src/shared/today'
@@ -102,10 +103,49 @@ test('the revision sheet and the Subject health page rank subjects in the same o
   expect(sheet.rows.map((row) => row.score)).toEqual(
     health.map((row) => row.score),
   )
-  // The labels agree too, with steady collapsed to the sheet's watch.
+  // The verdicts agree too: the sheet weighs the same score, so it no longer
+  // has to call a subject on pace a watch.
   expect(sheet.rows.map((row) => row.status)).toEqual(
-    health.map((row) => (row.status === 'steady' ? 'watch' : row.status)),
+    health.map((row) => row.status),
   )
   expect(health[0]!.status).toBe('behind')
   expect(sheet.rows[0]!.status).toBe('behind')
+})
+
+test('a subject on pace reads the same on both pages', async () => {
+  const app = createApp(openDatabase(':memory:'), {})
+  const today = localToday()
+
+  // Thirteen of Mathematics' fourteen chapters ticked with two months to the
+  // exam: a tenth of a chapter a week, which is on pace, not a watch.
+  const mathsId = await subject(app, 'Mathematics', addDays(today, 56))
+  for (const chapter of unitsFor(10, 'Mathematics').slice(0, 13)) {
+    const tick = await call(app, '/api/syllabus', 'POST', {
+      subjectId: mathsId,
+      chapter,
+      done: true,
+    })
+    expect(tick.status).toBe(200)
+  }
+
+  const workspace = (await (
+    await call(app, '/api/data')
+  ).json()) as WorkspaceData
+  const health = subjectHealth({
+    subjects: workspace.subjects,
+    syllabus: workspace.syllabus,
+    tasks: workspace.tasks,
+    classLevel: workspace.profile?.classLevel ?? 10,
+    today,
+    mistakes: workspace.mistakes,
+  })
+
+  const sheet = (await (
+    await call(app, `/api/revision-sheet?today=${today}`)
+  ).json()) as { rows: { subjectId: string; status: string }[] }
+
+  expect(health[0]!.subject.id).toBe(mathsId)
+  expect(health[0]!.status).toBe('steady')
+  expect(sheet.rows[0]!.subjectId).toBe(mathsId)
+  expect(sheet.rows[0]!.status).toBe('steady')
 })

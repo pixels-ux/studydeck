@@ -39,7 +39,7 @@ type RevisionSheetRow = {
   weeksUntil: number
   overdueTasks: number
   mistakes: number
-  status: 'clear' | 'watch' | 'behind'
+  status: 'clear' | 'watch' | 'steady' | 'behind'
   revisionHoursPerWeek: number
 }
 
@@ -102,7 +102,7 @@ test('revision sheet reflects chapters, overdue, exam date, mistakes and status 
   const db = openDatabase(':memory:')
   const app = createApp(db, {})
 
-  // Two subjects: one behind, one watch, both with a real syllabus and one overdue task.
+  // Two subjects: one behind, one on pace, both with a real syllabus and one overdue task.
   const maths = await call(app, '/api/subjects', 'POST', {
     name: 'Mathematics',
     color: '#1f6feb',
@@ -228,7 +228,8 @@ test('revision sheet reflects chapters, overdue, exam date, mistakes and status 
   expect(typeof mathsRow.revisionHoursPerWeek).toBe('number')
   expect(mathsRow.revisionHoursPerWeek).toBeGreaterThan(0)
 
-  // Physics: no NCERT chapters match the name at class 10, one Again card.
+  // Physics: no NCERT chapters match the name at class 10, one Again card — a
+  // half point of weight, which is on pace rather than a watch.
   expect(physicsRow.chaptersTotal).toBe(0)
   expect(physicsRow.chaptersDone).toBe(0)
   expect(physicsRow.chaptersLeft).toBe(0)
@@ -237,7 +238,7 @@ test('revision sheet reflects chapters, overdue, exam date, mistakes and status 
   expect(physicsRow.weeksUntil).toBe(8)
   expect(physicsRow.overdueTasks).toBe(0)
   expect(physicsRow.mistakes).toBe(1)
-  expect(physicsRow.status).toBe('watch')
+  expect(physicsRow.status).toBe('steady')
   expect(physicsRow.revisionHoursPerWeek).toBe(0)
 
   // Chemistry: no NCERT chapters at class 10 and nothing done yet.
@@ -255,7 +256,7 @@ test('revision sheet reflects chapters, overdue, exam date, mistakes and status 
   // Rows are ordered by status priority, then exam proximity.
   expect(sheet.rows[0].status).toBe('behind')
   expect(sheet.rows[0].subjectId).toBe(mathsId)
-  expect(sheet.rows[1].status).toBe('watch')
+  expect(sheet.rows[1].status).toBe('steady')
   expect(sheet.rows[1].subjectId).toBe(physicsId)
   expect(sheet.rows[2].status).toBe('clear')
   expect(sheet.rows[2].subjectId).toBe(chemistryId)

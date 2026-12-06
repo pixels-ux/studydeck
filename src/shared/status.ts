@@ -1,14 +1,14 @@
 /**
  * The one behind / watch / steady / clear rule and the pace behind it, shared
- * by the Subject health page (which weighs a score) and the revision sheet
- * endpoint (which does not). Keeping the horizon, the pace and the rule here
- * is what stops the two screens disagreeing about the same subject.
+ * by the Subject health page and the revision sheet. Both weigh the same
+ * score, so a subject carries the same verdict on either screen; keeping the
+ * horizon, the pace and the rule here is what stops them disagreeing.
  */
 
 export type SubjectStatus = 'behind' | 'watch' | 'steady' | 'clear'
 
-/** The revision sheet has no score, so it never says a subject is steady. */
-export type SheetStatus = Exclude<SubjectStatus, 'steady'>
+/** The revision sheet weighs the same score, so it shares all four verdicts. */
+export type SheetStatus = SubjectStatus
 
 /** Chapters left inside this many days of the exam are an emergency. */
 export const CRUNCH_DAYS = 7
@@ -103,9 +103,9 @@ export function studyHoursPerWeek(
 }
 
 /**
- * The weighted behind-score the Subject health page computes. Without it the
- * sheet still needs to call a subject something, so anything that is not clear
- * or behind reads as watch.
+ * The weighted behind-score both screens compute. A caller that has only the
+ * raw counts and no score still needs to call a subject something, so anything
+ * unfinished that is not clear or behind reads as watch.
  */
 export function subjectStatus(input: Weight & { score: number }): SubjectStatus
 export function subjectStatus(input: Weight): SheetStatus

@@ -4034,24 +4034,22 @@ export function createApp(
       ).length
       const mistakes = mistakesBySubject.get(subj.id) ?? 0
       // The same score and rule the Subject health page uses, so the two pages
-      // rank a subject the same way. The sheet has no "steady", so a row is
-      // clear, behind or watch.
+      // rank a subject the same way.
       const score = behindScore({
         chaptersLeft,
         overdue: overdueTasks,
         daysToExam,
         mistakes,
       })
-      // The score is what makes the label agree with Subject health. The sheet
-      // only has three statuses, so a steady subject reads as a watch.
-      const verdict = subjectStatus({
+      // The score makes the verdict agree with Subject health too, so a subject
+      // that is on pace there is on pace here.
+      const status = subjectStatus({
         chaptersLeft,
         overdue: overdueTasks,
         daysToExam,
         mistakes,
         score,
       })
-      const status = verdict === 'steady' ? 'watch' : verdict
       // The same pace the Subject health page quotes, at half an hour a
       // chapter, with a floor so a near-empty list still gets attention.
       const revisionHoursPerWeek = studyHoursPerWeek(chaptersLeft, daysToExam)

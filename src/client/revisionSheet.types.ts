@@ -1,3 +1,5 @@
+import type { SheetStatus } from '../shared/status'
+
 export type RevisionSheetRow = {
   subjectId: string
   subjectName: string
@@ -11,7 +13,7 @@ export type RevisionSheetRow = {
   mistakes: number
   /** The same weighted score the Subject health page ranks by. */
   score: number
-  status: 'clear' | 'watch' | 'behind'
+  status: SheetStatus
   revisionHoursPerWeek: number
   /** Chapters ticked inside the pace window. */
   tickedRecently: number

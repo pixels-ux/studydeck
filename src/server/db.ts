@@ -203,11 +203,14 @@ const schema = [
     last_result TEXT NOT NULL DEFAULT '',
     prev_reviewed_at INTEGER NOT NULL DEFAULT 0
   )`,
+  // A book deleted by mistake is kept, whole, until its undo window passes:
+  // `deleted_at` hides it from every list, and the next list read empties it.
   `CREATE TABLE IF NOT EXISTS notebooks (
     id TEXT PRIMARY KEY,
     owner_sub TEXT NOT NULL,
     name TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS notebooks_owner ON notebooks(owner_sub, created_at)`,
   `CREATE TABLE IF NOT EXISTS profiles (

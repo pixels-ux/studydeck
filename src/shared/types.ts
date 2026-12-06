@@ -342,6 +342,8 @@ export type NotebookSummary = {
   /** Work not yet done, not every task ever written. */
   tasksDue: number
   notes: number
+  /** Flashcards the queue would hand out today, new ones included. */
+  cardsDue: number
   material: number
   /** NCERT chapters ticked on the Syllabus. */
   chapters: number

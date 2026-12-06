@@ -145,6 +145,19 @@ const SOURCE_KINDS: SourceKind[] = ['ncert', 'book', 'notes']
 const clean = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
 
+/**
+ * The name a notebook brought back from a delete takes when another book has
+ * taken its own in the meantime, so an undo always has somewhere to land.
+ */
+function freeNotebookName(name: string, taken: Notebook[]): string {
+  const used = new Set(taken.map((book) => book.name.toLowerCase()))
+  if (!used.has(name.toLowerCase())) return name
+  let candidate = `${name.slice(0, 47).trim()} (restored)`
+  for (let copy = 2; used.has(candidate.toLowerCase()); copy += 1)
+    candidate = `${name.slice(0, 44).trim()} (restored ${copy})`
+  return candidate.slice(0, 60)
+}
+
 function whole(value: unknown, min: number, max: number): number | null {
   const parsed =
     typeof value === 'number'
@@ -1068,11 +1081,44 @@ export function createApp(
 
   const app = new Hono<AppContext>()
   app.get('/api/health', (c) => c.json({ ok: true }))
-  /** Every notebook on this computer, oldest first. */
+  /** How long a deleted book is kept, so the undo strip can bring it back. */
+  const NOTEBOOK_UNDO_MS = 10 * 60_000
+
+  /**
+   * A deleted notebook is kept, whole, for a few minutes. This is where it
+   * finally goes: the next read of the list empties every book whose window has
+   * passed, in the same tables a delete names.
+   */
+  async function purgeDeletedNotebooks(baseOwner: string): Promise<void> {
+    const expired = await db
+      .prepare(
+        'SELECT id FROM notebooks WHERE owner_sub = ? AND deleted_at > 0 AND deleted_at <= ?',
+      )
+      .bind(baseOwner, Date.now() - NOTEBOOK_UNDO_MS)
+      .all<{ id: string }>()
+    if (expired.results.length === 0) return
+    const statements: SqlStatement[] = []
+    for (const book of expired.results) {
+      const owner = scopedOwner(book.id, baseOwner)
+      for (const table of NOTEBOOK_TABLES)
+        statements.push(
+          db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
+        )
+      statements.push(
+        db
+          .prepare('DELETE FROM notebooks WHERE id = ? AND owner_sub = ?')
+          .bind(book.id, baseOwner),
+      )
+    }
+    await db.batch(statements)
+  }
+
+  /** Every notebook on this computer, oldest first, deleted ones left out. */
   async function notebooks(baseOwner: string): Promise<Notebook[]> {
+    await purgeDeletedNotebooks(baseOwner)
     const rows = await db
       .prepare(
-        'SELECT id, name, created_at FROM notebooks WHERE owner_sub = ? ORDER BY created_at ASC',
+        'SELECT id, name, created_at FROM notebooks WHERE owner_sub = ? AND deleted_at = 0 ORDER BY created_at ASC',
       )
       .bind(baseOwner)
       .all<NotebookRow>()
@@ -1087,32 +1133,37 @@ export function createApp(
     baseOwner: string,
     books: Notebook[],
   ): Promise<Record<string, NotebookSummary>> {
+    const today = localToday()
     const pairs = await Promise.all(
       books.map(async (book) => {
         const owner = scopedOwner(book.id, baseOwner)
-        const row = await db
-          .prepare(
-            `SELECT
-              (SELECT COUNT(*) FROM subjects WHERE owner_sub = ?) AS subjects,
-              (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
-              (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
-              (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
-              (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
-          )
-          .bind(owner, owner, owner, owner, owner)
-          .first<{
-            subjects: number
-            tasks_due: number
-            notes: number
-            material: number
-            chapters: number
-          }>()
+        const [row, queue] = await Promise.all([
+          db
+            .prepare(
+              `SELECT
+                (SELECT COUNT(*) FROM subjects WHERE owner_sub = ?) AS subjects,
+                (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
+                (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
+                (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
+                (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
+            )
+            .bind(owner, owner, owner, owner, owner)
+            .first<{
+              subjects: number
+              tasks_due: number
+              notes: number
+              material: number
+              chapters: number
+            }>(),
+          reviewAcross(db, [book], today, 0, undefined, baseOwner),
+        ])
         return [
           book.id,
           {
             subjects: row?.subjects ?? 0,
             tasksDue: row?.tasks_due ?? 0,
             notes: row?.notes ?? 0,
+            cardsDue: queue.summary.due + queue.summary.fresh,
             material: row?.material ?? 0,
             chapters: row?.chapters ?? 0,
           },
@@ -1420,7 +1471,7 @@ export function createApp(
       return c.json({ error: 'Another notebook already has that name.' }, 409)
     const row = await db
       .prepare(
-        'UPDATE notebooks SET name = ? WHERE id = ? AND owner_sub = ? RETURNING id, name, created_at',
+        'UPDATE notebooks SET name = ? WHERE id = ? AND owner_sub = ? AND deleted_at = 0 RETURNING id, name, created_at',
       )
       .bind(name, id, c.get('baseOwner'))
       .first<NotebookRow>()
@@ -1428,7 +1479,11 @@ export function createApp(
     return c.json({ notebook: mapNotebook(row), notebooks: await notebooks(c.get('baseOwner')) })
   })
 
-  /** Removing a notebook removes its own rows and nothing else. */
+  /**
+   * Removing a notebook marks it deleted and leaves its rows where they are, so
+   * the undo strip can bring the whole book back. `notebooks()` empties it for
+   * good once the window has passed.
+   */
   app.delete('/api/notebooks/:id', async (c) => {
     const id = identifier(c.req.param('id'))
     const all = await notebooks(c.get('baseOwner'))
@@ -1436,16 +1491,44 @@ export function createApp(
       return c.json({ error: 'Notebook not found.' }, 404)
     if (all.length <= 1)
       return c.json({ error: 'Keep at least one notebook.' }, 400)
-    const owner = scopedOwner(id, c.get('baseOwner'))
-    await db.batch([
-      ...NOTEBOOK_TABLES.map((table) =>
-        db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
-      ),
-      db
-        .prepare('DELETE FROM notebooks WHERE id = ? AND owner_sub = ?')
-        .bind(id, c.get('baseOwner')),
-    ])
+    await db
+      .prepare(
+        'UPDATE notebooks SET deleted_at = ? WHERE id = ? AND owner_sub = ?',
+      )
+      .bind(Date.now(), id, c.get('baseOwner'))
+      .run()
     return c.json({ notebooks: await notebooks(c.get('baseOwner')) })
+  })
+
+  /**
+   * The undo strip's one job. Nothing of the book was removed, so bringing it
+   * back is a single flag; if another book has taken its name meanwhile, it
+   * comes back beside it under a name that tells the two apart.
+   */
+  app.post('/api/notebooks/:id/restore', async (c) => {
+    const id = identifier(c.req.param('id'))
+    const all = await notebooks(c.get('baseOwner'))
+    if (all.length >= 20)
+      return c.json({ error: 'That is as many notebooks as Studydeck holds.' }, 400)
+    const row = id
+      ? await db
+          .prepare(
+            'SELECT id, name, created_at FROM notebooks WHERE id = ? AND owner_sub = ? AND deleted_at > 0',
+          )
+          .bind(id, c.get('baseOwner'))
+          .first<NotebookRow>()
+      : null
+    if (!row) return c.json({ error: 'That notebook has already gone.' }, 404)
+    const kept = await db
+      .prepare(
+        'UPDATE notebooks SET name = ?, deleted_at = 0 WHERE id = ? AND owner_sub = ? RETURNING id, name, created_at',
+      )
+      .bind(freeNotebookName(row.name, all), row.id, c.get('baseOwner'))
+      .first<NotebookRow>()
+    return c.json({
+      notebook: mapNotebook(kept ?? row),
+      notebooks: await notebooks(c.get('baseOwner')),
+    })
   })
 
   /** Every notebook the student owns, in one file they can keep. */

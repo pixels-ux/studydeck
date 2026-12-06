@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
-import type { NotebookSummary, WorkspaceData } from '../src/shared/types'
+import type { NotebookSummary, Notebook, WorkspaceData } from '../src/shared/types'
+import { scopedOwner } from '../src/server/db'
 
 /*
  * A student can keep several notebooks. Opening one should be a choice between
@@ -12,7 +13,8 @@ import type { NotebookSummary, WorkspaceData } from '../src/shared/types'
 const USER = 'x-notebook-user'
 
 const make = () => {
-  const app = createApp(openDatabase(':memory:'), {}, {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {}, {
     getUser: (request) => {
       const sub = request.headers.get(USER)
       return sub ? { sub } : null
@@ -44,7 +46,7 @@ const make = () => {
         summaries: Record<string, NotebookSummary>
       }
     ).summaries
-  return { app, call, data, summaries }
+  return { app, db, call, data, summaries }
 }
 
 test('the picker reads what each notebook holds, and only that notebook', async () => {
@@ -99,6 +101,7 @@ test('the picker reads what each notebook holds, and only that notebook', async 
     subjects: 1,
     tasksDue: 1,
     notes: 1,
+    cardsDue: 0,
     material: 1,
     chapters: 1,
   })
@@ -106,6 +109,7 @@ test('the picker reads what each notebook holds, and only that notebook', async 
     subjects: 0,
     tasksDue: 1,
     notes: 0,
+    cardsDue: 0,
     material: 0,
     chapters: 0,
   })
@@ -119,6 +123,83 @@ test('the picker reads what each notebook holds, and only that notebook', async 
     done: true,
   })
   expect((await summaries())[open]?.tasksDue).toBe(0)
+})
+
+test('the picker says how many cards each notebook has due', async () => {
+  const { call, summaries, data } = make()
+  const open = (await data()).notebookId
+  const second = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Biology' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  await call(
+    '/api/notes',
+    'POST',
+    {
+      title: 'Nutrition',
+      body: 'Q: What is chlorophyll?\nA: The green pigment.\n\nQ: Where does photosynthesis happen?\nA: In the chloroplast.',
+    },
+    'student',
+    second,
+  )
+  expect((await summaries())[second]?.cardsDue).toBe(2)
+  expect((await summaries())[open]?.cardsDue).toBe(0)
+})
+
+test('a deleted notebook keeps its work until its undo window closes', async () => {
+  const { app, db, call, data } = make()
+  const home = (await data()).notebookId
+  await call('/api/notes', 'POST', { title: 'Light', body: 'Mirrors flip.' })
+  const second = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Personal' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+
+  expect((await call(`/api/notebooks/${home}`, 'DELETE')).status).toBe(200)
+  expect((await data()).notebookId).toBe(second)
+
+  // The undo strip's one job: the book comes back with everything it held.
+  expect((await call(`/api/notebooks/${home}/restore`, 'POST')).status).toBe(200)
+  const back = await data('student', home)
+  expect(back.notebookId).toBe(home)
+  expect(back.notes.map((note) => note.title)).toEqual(['Light'])
+
+  // Delete again and let the window pass: the next list empties it for good.
+  await call(`/api/notebooks/${home}`, 'DELETE')
+  await db
+    .prepare('UPDATE notebooks SET deleted_at = 1 WHERE id = ?')
+    .bind(home)
+    .run()
+  const listed = (await (await call('/api/notebooks')).json()) as {
+    notebooks: Notebook[]
+  }
+  expect(listed.notebooks.map((b) => b.id)).toEqual([second])
+  const left = await db
+    .prepare('SELECT COUNT(*) AS n FROM study_notes WHERE owner_sub = ?')
+    .bind(scopedOwner(home))
+    .first<{ n: number }>()
+  expect(left?.n).toBe(0)
+  expect((await call(`/api/notebooks/${home}/restore`, 'POST')).status).toBe(404)
+})
+
+test('a book that comes back after its name was taken returns beside it', async () => {
+  const { call, data } = make()
+  const home = (await data()).notebookId
+  const other = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Personal' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  expect((await call(`/api/notebooks/${home}`, 'DELETE')).status).toBe(200)
+  expect(
+    (await call('/api/notebooks', 'POST', { name: 'My notebook' })).status,
+  ).toBe(200)
+  const restored = (
+    await (await call(`/api/notebooks/${home}/restore`, 'POST')).json()
+  ) as { notebook: { name: string } }
+  expect(restored.notebook.name).toBe('My notebook (restored)')
 })
 
 test('two notebooks cannot share a name, and a book may keep its own', async () => {

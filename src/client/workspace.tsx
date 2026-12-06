@@ -539,14 +539,25 @@ export function WorkspaceProvider({
 
   const deleteNotebook = useCallback(
     async (id: string) => {
+      const gone = data.notebooks.find((book) => book.id === id) ?? null
       const result = await api<{ notebooks: Notebook[] }>(`/api/notebooks/${id}`, {
         method: 'DELETE',
       })
       const next = result.notebooks[0]
       if (data.notebookId === id && next) rememberNotebook(next.id)
       await refresh()
+      // The book is kept whole for a few minutes, so this is a real undo: it
+      // comes back with every subject, note and card it had.
+      if (gone)
+        offerUndo(`Notebook “${gone.name}” deleted.`, async () => {
+          await api<{ notebook: Notebook }>(`/api/notebooks/${id}/restore`, {
+            method: 'POST',
+          })
+          rememberNotebook(id)
+          await refresh()
+        })
     },
-    [data.notebookId, refresh],
+    [data.notebookId, data.notebooks, offerUndo, refresh],
   )
 
   const setAiRemaining = useCallback((remaining: number) => {

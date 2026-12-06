@@ -14,6 +14,7 @@ function held(summary: NotebookSummary | undefined): string {
   if (summary.subjects) parts.push(count(summary.subjects, 'subject'))
   if (summary.tasksDue) parts.push(`${count(summary.tasksDue, 'task')} due`)
   if (summary.notes) parts.push(count(summary.notes, 'note'))
+  if (summary.cardsDue) parts.push(`${count(summary.cardsDue, 'card')} due`)
   if (summary.material) parts.push(`${count(summary.material, 'material item')}`)
   if (summary.chapters) parts.push(`${count(summary.chapters, 'chapter')} ticked`)
   return parts.length ? parts.join(' · ') : 'Empty notebook'
@@ -178,6 +179,7 @@ export default function Notebooks({
     await play(id, async () => {
       await deleteNotebook(id)
       setConfirming('')
+      onClose()
     })
   }
 
@@ -359,8 +361,9 @@ export default function Notebooks({
           </div>
         )}
         <p className="fineprint">
-          Deleting a notebook takes everything in it and cannot be undone. Your
-          other notebooks stay.
+          Deleting a notebook takes it and everything in it out of Studydeck.
+          Your other notebooks stay, and the undo strip at the bottom of the
+          screen brings the deleted one back for a few minutes.
         </p>
       </div>
     </div>

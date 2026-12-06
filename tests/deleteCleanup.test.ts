@@ -377,15 +377,16 @@ test('deleting a deck leaves its id in no column of any table', async () => {
   expect(await columnsHolding(db, noteId)).toEqual([])
 })
 
-test('deleting a notebook leaves none of its rows in any table', async () => {
+test('deleting a notebook keeps its rows for a few minutes, then the list empties them', async () => {
   const db = openDatabase(':memory:')
   const app = createApp(db, {})
   await call(app, '/api/data')
   const created = await call(app, '/api/notebooks', 'POST', { name: 'Throwaway' })
   const notebookId = ((await created.json()) as { notebook: { id: string } }).notebook.id
+  const owner = scopedOwner(notebookId)
 
   // One row in every table that carries the notebook's owner.
-  const { owner } = await seedEveryTable(db, app, notebookId)
+  await seedEveryTable(db, app, notebookId)
 
   const named = [
     'ai_actions.owner_sub',
@@ -408,7 +409,17 @@ test('deleting a notebook leaves none of its rows in any table', async () => {
 
   expect((await remove(app, `/api/notebooks/${notebookId}`)).status).toBe(200)
 
-  // The book's id and every row scoped to it are gone from every table.
+  // The undo strip can still bring the whole book back, so nothing is gone
+  // yet: the delete marks the book and leaves its rows where they are.
+  expect(await columnsHolding(db, owner)).toContain('tasks.owner_sub')
+  expect(await columnsHolding(db, notebookId)).toContain('notebooks.id')
+
+  // Once the window has passed and the list is read again, it goes for good.
+  await db
+    .prepare('UPDATE notebooks SET deleted_at = 1 WHERE id = ?')
+    .bind(notebookId)
+    .run()
+  await call(app, '/api/notebooks')
   expect(await columnsHolding(db, notebookId)).toEqual([])
   expect(await columnsHolding(db, owner)).toEqual([])
 })

@@ -4,6 +4,7 @@ import { fmtDateLong, todayISO } from './dates'
 import Health from './Health'
 import Home from './Home'
 import Library from './Library'
+import Notebooks from './Notebooks'
 import Notes from './Notes'
 import UndoToast from './UndoToast'
 import RevisionSheet from './RevisionSheet'
@@ -97,15 +98,10 @@ function tabFromHash(): Tab {
 }
 
 export default function Shell() {
-  const {
-    data,
-    switchNotebook,
-    createNotebook,
-    renameNotebook,
-    deleteNotebook,
-  } = useWorkspace()
+  const { data, switchNotebook } = useWorkspace()
   const [tab, setTab] = useState<Tab>(tabFromHash)
   const [editing, setEditing] = useState(false)
+  const [booksOpen, setBooksOpen] = useState(false)
   const [bookError, setBookError] = useState('')
   const [theme, setTheme] = useState<ThemeChoice>(themeChoice)
   const [alerts, setAlerts] = useState(
@@ -134,26 +130,7 @@ export default function Shell() {
     }
   }
 
-  const addNotebook = () => {
-    const name = window.prompt('Name this notebook', '')
-    if (name?.trim()) return run(() => createNotebook(name.trim()))
-  }
-
-  const editNotebook = () => {
-    const open = data.notebooks.find((item) => item.id === data.notebookId)
-    const name = window.prompt('Rename this notebook', open?.name ?? '')
-    if (name?.trim() && name.trim() !== open?.name)
-      return run(() => renameNotebook(data.notebookId, name.trim()))
-  }
-
-  const dropNotebook = () => {
-    const open = data.notebooks.find((item) => item.id === data.notebookId)
-    if (!open) return
-    const agreed = window.confirm(
-      `Delete “${open.name}” and everything in it? Your other notebooks stay.`,
-    )
-    if (agreed) return run(() => deleteNotebook(open.id))
-  }
+  const openBook = data.notebooks.find((item) => item.id === data.notebookId)
 
   useEffect(() => {
     const sync = () => {
@@ -257,48 +234,25 @@ export default function Shell() {
           <p className="rail-tag">Timetable, work and notes.</p>
         </div>
         <div className="rail-books">
-          <label className="rail-book-label" htmlFor="notebook-pick">
-            Notebook
-          </label>
-          <select
-            id="notebook-pick"
-            className="rail-book-select"
-            value={data.notebookId}
-            onChange={(event) =>
-              void run(() => switchNotebook(event.target.value))
-            }
+          <span className="rail-book-label">Notebook</span>
+          <button
+            type="button"
+            className="rail-book-open"
+            aria-haspopup="dialog"
+            aria-expanded={booksOpen}
+            title="Open, rename or make a notebook"
+            onClick={() => {
+              setBookError('')
+              setBooksOpen(true)
+            }}
           >
-            {data.notebooks.map((notebook) => (
-              <option key={notebook.id} value={notebook.id}>
-                {notebook.name}
-              </option>
-            ))}
-          </select>
-          <div className="rail-book-actions">
-            <button
-              type="button"
-              className="rail-mini"
-              onClick={() => void addNotebook()}
-            >
-              New
-            </button>
-            <button
-              type="button"
-              className="rail-mini"
-              onClick={() => void editNotebook()}
-            >
-              Rename
-            </button>
-            {data.notebooks.length > 1 ? (
-              <button
-                type="button"
-                className="rail-mini"
-                onClick={() => void dropNotebook()}
-              >
-                Delete
-              </button>
-            ) : null}
-          </div>
+            <span className="rail-book-name">
+              {openBook?.name ?? 'My notebook'}
+            </span>
+            <span className="rail-book-chevron" aria-hidden="true">
+              ⌄
+            </span>
+          </button>
           {bookError ? <p className="rail-error">{bookError}</p> : null}
         </div>
         <nav className="rail-nav" aria-label="Workspace">
@@ -445,6 +399,7 @@ export default function Shell() {
         </div>
       </div>
       <CommandSearch open={searchOpen} onClose={closeSearch} onPick={pick} />
+      <Notebooks open={booksOpen} onClose={() => setBooksOpen(false)} />
       <UndoToast />
     </div>
   )

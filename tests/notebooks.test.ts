@@ -1,0 +1,185 @@
+import { expect, test } from 'bun:test'
+import { openDatabase } from '../src/node/sqlite'
+import { createApp } from '../src/server/app'
+import type { NotebookSummary, WorkspaceData } from '../src/shared/types'
+
+/*
+ * A student can keep several notebooks. Opening one should be a choice between
+ * two books, so the picker reads what each holds, and two books can never share
+ * a name that the picker would show twice.
+ */
+
+const USER = 'x-notebook-user'
+
+const make = () => {
+  const app = createApp(openDatabase(':memory:'), {}, {
+    getUser: (request) => {
+      const sub = request.headers.get(USER)
+      return sub ? { sub } : null
+    },
+  })
+  const call = (
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    sub = 'student',
+    notebook?: string,
+  ) =>
+    app.request(`http://localhost${path}`, {
+      method,
+      headers: {
+        Origin: 'http://localhost',
+        'Content-Type': 'application/json',
+        [USER]: sub,
+        ...(notebook ? { 'X-Notebook': notebook } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const data = async (sub = 'student', notebook?: string) =>
+    (await (await call('/api/data', 'GET', undefined, sub, notebook)).json()) as
+      WorkspaceData
+  const summaries = async (sub = 'student') =>
+    (
+      (await (await call('/api/notebooks', 'GET', undefined, sub)).json()) as {
+        summaries: Record<string, NotebookSummary>
+      }
+    ).summaries
+  return { app, call, data, summaries }
+}
+
+test('the picker reads what each notebook holds, and only that notebook', async () => {
+  const { call, data, summaries } = make()
+  const open = (await data()).notebookId
+
+  const subject = (
+    (await (
+      await call('/api/subjects', 'POST', { name: 'Science', color: '#3f6b52' })
+    ).json()) as { subject: { id: string } }
+  ).subject.id
+  const task = (
+    (await (
+      await call('/api/tasks', 'POST', {
+        title: 'Finish the worksheet',
+        dueDate: '2026-12-08',
+        priority: 'normal',
+        details: '',
+        done: false,
+      })
+    ).json()) as { task: { id: string } }
+  ).task
+  await call('/api/notes', 'POST', { title: 'Light', body: 'Mirrors flip.' })
+  await call('/api/sources', 'POST', {
+    title: 'Electricity',
+    origin: 'Pasted',
+    body: 'Current is the flow of charge.',
+    kind: 'ncert',
+  })
+  await call('/api/syllabus', 'POST', {
+    subjectId: subject,
+    chapter: 'Electricity',
+    done: true,
+  })
+
+  const second = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Personal' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  // One task belongs to the second book, and nothing else does.
+  await call(
+    '/api/tasks',
+    'POST',
+    { title: 'Call grandmother', dueDate: '', priority: 'low', details: '', done: false },
+    'student',
+    second,
+  )
+
+  const counts = await summaries()
+  expect(counts[open]).toEqual({
+    subjects: 1,
+    tasksDue: 1,
+    notes: 1,
+    material: 1,
+    chapters: 1,
+  })
+  expect(counts[second]).toEqual({
+    subjects: 0,
+    tasksDue: 1,
+    notes: 0,
+    material: 0,
+    chapters: 0,
+  })
+
+  // Finishing the work takes it out of the due count.
+  await call(`/api/tasks/${task.id}`, 'PATCH', {
+    title: 'Finish the worksheet',
+    dueDate: '2026-12-08',
+    priority: 'normal',
+    details: '',
+    done: true,
+  })
+  expect((await summaries())[open]?.tasksDue).toBe(0)
+})
+
+test('two notebooks cannot share a name, and a book may keep its own', async () => {
+  const { call, data } = make()
+  const first = (await data()).notebooks[0]!
+  const second = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Personal' })
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+
+  // A new book may not take a name already listed, whatever its case.
+  expect(
+    (await call('/api/notebooks', 'POST', { name: 'personal' })).status,
+  ).toBe(409)
+  // Nor may a rename land on the other book's name…
+  expect(
+    (
+      await call(`/api/notebooks/${second}`, 'PATCH', {
+        name: first.name,
+      })
+    ).status,
+  ).toBe(409)
+  // …while saving a book under its own name is not a clash.
+  expect(
+    (await call(`/api/notebooks/${second}`, 'PATCH', { name: 'Personal' }))
+      .status,
+  ).toBe(200)
+  expect(
+    (await call(`/api/notebooks/${first.id}`, 'PATCH', { name: 'Term 1' }))
+      .status,
+  ).toBe(200)
+  expect((await call('/api/notebooks', 'POST', { name: 'term 1' })).status).toBe(
+    409,
+  )
+})
+
+test('one student’s picker never counts another student’s notebooks', async () => {
+  const { call, summaries } = make()
+  const mine = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Mine' }, 'alice')
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  const theirs = (
+    (await (
+      await call('/api/notebooks', 'POST', { name: 'Theirs' }, 'bob')
+    ).json()) as { notebook: { id: string } }
+  ).notebook.id
+  await call(
+    '/api/tasks',
+    'POST',
+    { title: 'Only Alice’s', dueDate: '', priority: 'normal', details: '', done: false },
+    'alice',
+    mine,
+  )
+
+  const alice = await summaries('alice')
+  const bob = await summaries('bob')
+  expect(Object.keys(alice).sort()).not.toContain(theirs)
+  expect(Object.keys(bob).sort()).not.toContain(mine)
+  expect(alice[mine]?.tasksDue).toBe(1)
+  expect(bob[theirs]?.tasksDue).toBe(0)
+})

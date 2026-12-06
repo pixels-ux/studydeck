@@ -336,6 +336,17 @@ export type Notebook = {
   createdAt: number
 }
 
+/** What one notebook holds, so the picker can tell two books apart. */
+export type NotebookSummary = {
+  subjects: number
+  /** Work not yet done, not every task ever written. */
+  tasksDue: number
+  notes: number
+  material: number
+  /** NCERT chapters ticked on the Syllabus. */
+  chapters: number
+}
+
 /** One copy Studydeck wrote on its own, as Settings lists it. */
 export type BackupEntry = {
   /** The name inside the backups folder, and the handle a restore uses. */

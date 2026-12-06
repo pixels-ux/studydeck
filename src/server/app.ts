@@ -21,6 +21,7 @@ import type {
   DayHomework,
   DayLog,
   Notebook,
+  NotebookSummary,
   EntryKind,
   EntryInput,
   NoteInput,
@@ -1078,6 +1079,49 @@ export function createApp(
     return rows.results.map(mapNotebook)
   }
 
+  /**
+   * What each notebook holds, in five counts, so the picker can say what a
+   * student is about to open instead of showing a bare name.
+   */
+  async function notebookSummaries(
+    baseOwner: string,
+    books: Notebook[],
+  ): Promise<Record<string, NotebookSummary>> {
+    const pairs = await Promise.all(
+      books.map(async (book) => {
+        const owner = scopedOwner(book.id, baseOwner)
+        const row = await db
+          .prepare(
+            `SELECT
+              (SELECT COUNT(*) FROM subjects WHERE owner_sub = ?) AS subjects,
+              (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
+              (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
+              (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
+              (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
+          )
+          .bind(owner, owner, owner, owner, owner)
+          .first<{
+            subjects: number
+            tasks_due: number
+            notes: number
+            material: number
+            chapters: number
+          }>()
+        return [
+          book.id,
+          {
+            subjects: row?.subjects ?? 0,
+            tasksDue: row?.tasks_due ?? 0,
+            notes: row?.notes ?? 0,
+            material: row?.material ?? 0,
+            chapters: row?.chapters ?? 0,
+          },
+        ] as const
+      }),
+    )
+    return Object.fromEntries(pairs)
+  }
+
   /** The notebook the request asked for, or the first one that exists. */
   async function resolveNotebook(
     baseOwner: string,
@@ -1330,10 +1374,15 @@ export function createApp(
     c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest'))),
   )
 
-  /** Every notebook on this computer, with the one being looked at. */
-  app.get('/api/notebooks', async (c) =>
-    c.json({ notebooks: await notebooks(c.get('baseOwner')), current: c.get('notebook') }),
-  )
+  /** Every notebook on this computer, what each holds, and the open one. */
+  app.get('/api/notebooks', async (c) => {
+    const books = await notebooks(c.get('baseOwner'))
+    return c.json({
+      notebooks: books,
+      current: c.get('notebook'),
+      summaries: await notebookSummaries(c.get('baseOwner'), books),
+    })
+  })
 
   app.post('/api/notebooks', async (c) => {
     const body = await readBody(c.req.raw)
@@ -1342,6 +1391,9 @@ export function createApp(
     const all = await notebooks(c.get('baseOwner'))
     if (all.length >= 20)
       return c.json({ error: 'That is as many notebooks as Studydeck holds.' }, 400)
+    // Two books with one name are impossible to tell apart in the picker.
+    if (all.some((item) => item.name.toLowerCase() === name.toLowerCase()))
+      return c.json({ error: 'Another notebook already has that name.' }, 409)
     const notebook = { id: crypto.randomUUID(), name, createdAt: Date.now() }
     await db
       .prepare(
@@ -1358,6 +1410,14 @@ export function createApp(
     const name = clean(body?.name, 60)
     if (!id || !name)
       return c.json({ error: 'Give the notebook a name.' }, 400)
+    const all = await notebooks(c.get('baseOwner'))
+    if (
+      all.some(
+        (item) =>
+          item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
+      )
+    )
+      return c.json({ error: 'Another notebook already has that name.' }, 409)
     const row = await db
       .prepare(
         'UPDATE notebooks SET name = ? WHERE id = ? AND owner_sub = ? RETURNING id, name, created_at',

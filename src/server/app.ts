@@ -168,6 +168,30 @@ function freeNotebookName(name: string, taken: Notebook[]): string {
   }
 }
 
+/**
+ * Keep the card inventory for a note in sync with its body, so the picker can
+ * count cards with a SQL query instead of parsing notes or reading the review
+ * queue per book. Deletes old rows first so a note that stops being a deck is
+ * cleared.
+ */
+async function syncCardEntries(db: SqlDatabase, owner: string, noteId: string, body: string): Promise<void> {
+  await db
+    .prepare('DELETE FROM card_entries WHERE owner_sub = ? AND note_id = ?')
+    .bind(owner, noteId)
+    .run()
+  const cards = parseCards(body)
+  if (cards.length === 0) return
+  await db.batch(
+    cards.map((card) =>
+      db
+        .prepare(
+          'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+        )
+        .bind(owner, noteId, cardKey(card.question)),
+    ),
+  )
+}
+
 function whole(value: unknown, min: number, max: number): number | null {
   const parsed =
     typeof value === 'number'
@@ -2964,20 +2988,7 @@ export function createApp(
         now,
       )
       .first<NoteRow>()
-    // Track cards in a separate table so the picker can count them without
-    // parsing notes or reading the review queue per book.
-    const cards = parseCards(input.body)
-    if (cards.length > 0) {
-      await db.batch(
-        cards.map((card) =>
-          db
-            .prepare(
-              'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-            )
-            .bind(c.get('owner'), row!.id, cardKey(card.question)),
-        ),
-      )
-    }
+    await syncCardEntries(db, c.get('owner'), row!.id, input.body)
     return c.json({ note: mapNote(row!) }, 201)
   })
 
@@ -3007,23 +3018,7 @@ export function createApp(
       )
       .first<NoteRow>()
     if (row) {
-      // Refresh the card inventory for this note.
-      await db
-        .prepare('DELETE FROM card_entries WHERE owner_sub = ? AND note_id = ?')
-        .bind(owner, noteId)
-        .run()
-      const cards = parseCards(input.body)
-      if (cards.length > 0) {
-        await db.batch(
-          cards.map((card) =>
-            db
-              .prepare(
-                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-              )
-              .bind(owner, noteId, cardKey(card.question)),
-          ),
-        )
-      }
+      await syncCardEntries(db, owner, noteId, input.body)
     }
     return row
       ? c.json({ note: mapNote(row) })
@@ -3152,14 +3147,6 @@ export function createApp(
           asNumber(kept?.note?.created_at, now),
           now,
         ),
-      ...parseCards(input.body)
-        .map((card) =>
-          db
-            .prepare(
-              'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-            )
-            .bind(owner, id, cardKey(card.question)),
-        ),
       ...rows(kept?.reviews)
         .filter((row) => asKey(row.card_key))
         .map((row) =>
@@ -3221,6 +3208,7 @@ export function createApp(
     ]
     for (let index = 0; index < statements.length; index += 40)
       await db.batch(statements.slice(index, index + 40))
+    await syncCardEntries(db, owner, id, input.body)
     const restored = await db
       .prepare(`SELECT ${noteColumns} FROM study_notes WHERE id = ? AND owner_sub = ?`)
       .bind(id, owner)
@@ -3590,20 +3578,7 @@ export function createApp(
           now,
         )
         .first<NoteRow>()
-      // Track cards in a separate table so the picker can count them without
-      // parsing notes or reading the review queue per book.
-      const cards = parseCards(text)
-      if (cards.length > 0) {
-        await db.batch(
-          cards.map((card) =>
-            db
-              .prepare(
-                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-              )
-              .bind(owner, note!.id, cardKey(card.question)),
-          ),
-        )
-      }
+      await syncCardEntries(db, owner, note!.id, text)
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(
@@ -3764,20 +3739,7 @@ export function createApp(
         )
         .bind(crypto.randomUUID(), owner, noteSubjectId, title, text, now, now)
         .first<NoteRow>()
-      // Track cards in a separate table so the picker can count them without
-      // parsing notes or reading the review queue per book.
-      const cards = parseCards(text)
-      if (cards.length > 0) {
-        await db.batch(
-          cards.map((card) =>
-            db
-              .prepare(
-                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-              )
-              .bind(owner, note!.id, cardKey(card.question)),
-          ),
-        )
-      }
+      await syncCardEntries(db, owner, note!.id, text)
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(

@@ -1,3 +1,4 @@
+import { cardKey, parseCards } from '../shared/revision.ts'
 import type {
   SourceKind,
   AiAction,
@@ -556,6 +557,7 @@ export function ensureSchema(db: SqlDatabase): Promise<void> {
       .then(() => keyTables(db))
       .then(() => addColumns(db))
       .then(() => migrate(db))
+      .then(() => backfillCardEntries(db))
       .catch((error) => {
         ready.delete(db)
         throw error
@@ -563,6 +565,36 @@ export function ensureSchema(db: SqlDatabase): Promise<void> {
     ready.set(db, pending)
   }
   return pending
+}
+
+/**
+ * On the first run after the card_entries table was added, populate it for every
+ * existing note that has Q/A cards. After that, notes are tracked as they are
+ * created or edited, so this only runs once per database.
+ */
+async function backfillCardEntries(db: SqlDatabase): Promise<void> {
+  const existing = await db
+    .prepare('SELECT COUNT(*) AS n FROM card_entries LIMIT 1')
+    .first<{ n: number }>()
+  if (existing && existing.n > 0) return
+  const notes = await db
+    .prepare('SELECT owner_sub, id, body FROM study_notes')
+    .all<{ owner_sub: string; id: string; body: string }>()
+  if (notes.results.length === 0) return
+  const statements: SqlStatement[] = []
+  for (const note of notes.results) {
+    const cards = parseCards(note.body)
+    for (const card of cards)
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+          )
+          .bind(note.owner_sub, note.id, cardKey(card.question)),
+      )
+  }
+  if (statements.length > 0)
+    await db.batch(statements)
 }
 
 export type NotebookRow = { id: string; name: string; created_at: number }

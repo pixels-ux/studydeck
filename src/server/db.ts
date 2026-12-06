@@ -163,6 +163,13 @@ const schema = [
   // What the session timer actually ran, so a planned evening can be read
   // against the one that happened. One row per block per evening.
   sessionTable('study_sessions'),
+  `CREATE TABLE IF NOT EXISTS card_entries (
+    owner_sub TEXT NOT NULL,
+    note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,
+    card_key TEXT NOT NULL,
+    PRIMARY KEY (owner_sub, note_id, card_key)
+  )`,
+  `CREATE INDEX IF NOT EXISTS card_entries_note ON card_entries(owner_sub, note_id)`,
   `CREATE TABLE IF NOT EXISTS card_reviews (
     owner_sub TEXT NOT NULL,
     note_id TEXT NOT NULL REFERENCES study_notes(id) ON DELETE CASCADE,
@@ -239,6 +246,7 @@ export const NOTEBOOK_TABLES = [
   'tasks',
   'planner_items',
   'study_notes',
+  'card_entries',
   'card_reviews',
   'review_log',
   'review_undo',

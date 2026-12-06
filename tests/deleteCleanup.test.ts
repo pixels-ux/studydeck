@@ -593,9 +593,11 @@ async function restoreScan(version: number) {
 
   // What the copy holds is back, in the tables that version wrote. A copy
   // never carries the one-step undo, which is the last review, not history.
+  // The card_entries table was added in version 6; older copies never had it.
   const carried = NOTEBOOK_TABLES.filter(
     (name) =>
       name !== 'review_undo' &&
+      name !== 'card_entries' &&
       (version >= 3 || !['card_reviews', 'review_log'].includes(name)) &&
       (version >= 4 || name !== 'study_sessions') &&
       (version >= 5 || name !== 'planner_items'),
@@ -696,7 +698,8 @@ test('restoring a version 1 copy leaves nothing of the open book or the one besi
   expect(await columnsHolding(db, open)).toEqual(['notebooks.id'])
 
   // What the copy holds lands under the open book, in the tables this version
-  // wrote: no timed minutes, no review progress and no one-step undo.
+  // wrote: no timed minutes, no review progress, no one-step undo, and no
+  // card_entries (added later).
   const carried = NOTEBOOK_TABLES.filter(
     (name) =>
       ![
@@ -705,6 +708,7 @@ test('restoring a version 1 copy leaves nothing of the open book or the one besi
         'review_undo',
         'study_sessions',
         'planner_items',
+        'card_entries',
       ].includes(name),
   )
   const landed = await columnsHolding(db, scopedOwner(open))

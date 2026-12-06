@@ -71,6 +71,10 @@ import {
   undoAvailableAcross,
   undoLastReviewAcross,
 } from './review.ts'
+import {
+  cardKey,
+  parseCards,
+} from '../shared/revision.ts'
 import type { SqlDatabase, SqlStatement } from './sql'
 import {
   ensureSchema,
@@ -152,10 +156,16 @@ const clean = (value: unknown, max: number): string =>
 function freeNotebookName(name: string, taken: Notebook[]): string {
   const used = new Set(taken.map((book) => book.name.toLowerCase()))
   if (!used.has(name.toLowerCase())) return name
-  let candidate = `${name.slice(0, 47).trim()} (restored)`
-  for (let copy = 2; used.has(candidate.toLowerCase()); copy += 1)
-    candidate = `${name.slice(0, 44).trim()} (restored ${copy})`
-  return candidate.slice(0, 60)
+  const trimmed = name.trim()
+  let copy = 1
+  while (true) {
+    const suffix = copy === 1 ? ' (restored)' : ` (restored ${copy})`
+    const maxHead = 60 - suffix.length
+    const head = trimmed.length <= maxHead ? trimmed : trimmed.slice(0, maxHead)
+    const candidate = `${head}${suffix}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+    copy += 1
+  }
 }
 
 function whole(value: unknown, min: number, max: number): number | null {
@@ -1133,37 +1143,42 @@ export function createApp(
     baseOwner: string,
     books: Notebook[],
   ): Promise<Record<string, NotebookSummary>> {
-    const today = localToday()
     const pairs = await Promise.all(
       books.map(async (book) => {
         const owner = scopedOwner(book.id, baseOwner)
-        const [row, queue] = await Promise.all([
-          db
-            .prepare(
-              `SELECT
-                (SELECT COUNT(*) FROM subjects WHERE owner_sub = ?) AS subjects,
-                (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
-                (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
-                (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
-                (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
-            )
-            .bind(owner, owner, owner, owner, owner)
-            .first<{
-              subjects: number
-              tasks_due: number
-              notes: number
-              material: number
-              chapters: number
-            }>(),
-          reviewAcross(db, [book], today, 0, undefined, baseOwner),
-        ])
+        const row = await db
+          .prepare(
+            `SELECT
+              (SELECT COUNT(*) FROM subjects WHERE owner_sub = ?) AS subjects,
+              (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
+              (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
+              (SELECT COUNT(*) FROM card_entries WHERE owner_sub = ?) AS total_cards,
+              (SELECT COUNT(*) FROM card_reviews WHERE owner_sub = ? AND (due_date <= ?) ) AS due_cards,
+              (SELECT COUNT(*) FROM card_reviews WHERE owner_sub = ?) AS answered_cards,
+              (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
+              (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
+          )
+          .bind(owner, owner, owner, owner, owner, localToday(), owner, owner, owner)
+          .first<{
+            subjects: number
+            tasks_due: number
+            notes: number
+            total_cards: number
+            due_cards: number
+            answered_cards: number
+            material: number
+            chapters: number
+          }>()
+        // Due cards are due ones plus cards that have never been answered, which
+        // is what the queue treats as due today.
+        const cardsDue = ((row?.total_cards ?? 0) - (row?.answered_cards ?? 0)) + (row?.due_cards ?? 0)
         return [
           book.id,
           {
             subjects: row?.subjects ?? 0,
             tasksDue: row?.tasks_due ?? 0,
             notes: row?.notes ?? 0,
-            cardsDue: queue.summary.due + queue.summary.fresh,
+            cardsDue,
             material: row?.material ?? 0,
             chapters: row?.chapters ?? 0,
           },
@@ -2949,6 +2964,20 @@ export function createApp(
         now,
       )
       .first<NoteRow>()
+    // Track cards in a separate table so the picker can count them without
+    // parsing notes or reading the review queue per book.
+    const cards = parseCards(input.body)
+    if (cards.length > 0) {
+      await db.batch(
+        cards.map((card) =>
+          db
+            .prepare(
+              'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+            )
+            .bind(c.get('owner'), row!.id, cardKey(card.question)),
+        ),
+      )
+    }
     return c.json({ note: mapNote(row!) }, 201)
   })
 
@@ -2962,6 +2991,8 @@ export function createApp(
       )
     if (await missingSubject(db, c.get('owner'), [input.subjectId]))
       return c.json({ error: 'Subject not found.' }, 404)
+    const owner = c.get('owner')
+    const noteId = c.req.param('id')
     const row = await db
       .prepare(
         `UPDATE study_notes SET subject_id = ?, title = ?, body = ?, updated_at = ? WHERE id = ? AND owner_sub = ? RETURNING ${noteColumns}`,
@@ -2971,10 +3002,29 @@ export function createApp(
         input.title,
         input.body,
         Date.now(),
-        c.req.param('id'),
-        c.get('owner'),
+        noteId,
+        owner,
       )
       .first<NoteRow>()
+    if (row) {
+      // Refresh the card inventory for this note.
+      await db
+        .prepare('DELETE FROM card_entries WHERE owner_sub = ? AND note_id = ?')
+        .bind(owner, noteId)
+        .run()
+      const cards = parseCards(input.body)
+      if (cards.length > 0) {
+        await db.batch(
+          cards.map((card) =>
+            db
+              .prepare(
+                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+              )
+              .bind(owner, noteId, cardKey(card.question)),
+          ),
+        )
+      }
+    }
     return row
       ? c.json({ note: mapNote(row) })
       : c.json({ error: 'Note not found.' }, 404)
@@ -2995,7 +3045,7 @@ export function createApp(
       .first<NoteRow>()
     if (!note) return c.json({ error: 'Note not found.' }, 404)
 
-    const [reviews, log, undo] = await Promise.all([
+    const [reviews, log, undo, cards] = await Promise.all([
       db
         .prepare(
           'SELECT card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at FROM card_reviews WHERE owner_sub = ? AND note_id = ?',
@@ -3014,6 +3064,12 @@ export function createApp(
         )
         .bind(owner, id)
         .all<ReviewUndoRow>(),
+      db
+        .prepare(
+          'SELECT card_key FROM card_entries WHERE owner_sub = ? AND note_id = ?',
+        )
+        .bind(owner, id)
+        .all<{ card_key: string }>(),
     ])
     // The keys on those tables take the rows with the note.
     await db
@@ -3022,7 +3078,13 @@ export function createApp(
       .run()
     return c.json({
       ok: true,
-      kept: { note, reviews: reviews.results, log: log.results, undo: undo.results },
+      kept: {
+        note,
+        reviews: reviews.results,
+        log: log.results,
+        undo: undo.results,
+        cards: cards.results.map((row) => row.card_key),
+      },
     })
   })
 
@@ -3039,6 +3101,7 @@ export function createApp(
           reviews?: unknown
           log?: unknown
           undo?: unknown
+          cards?: unknown
         }
       | undefined
     const id = kept?.note ? identifier(kept.note.id) : null
@@ -3088,6 +3151,14 @@ export function createApp(
           input.body,
           asNumber(kept?.note?.created_at, now),
           now,
+        ),
+      ...parseCards(input.body)
+        .map((card) =>
+          db
+            .prepare(
+              'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+            )
+            .bind(owner, id, cardKey(card.question)),
         ),
       ...rows(kept?.reviews)
         .filter((row) => asKey(row.card_key))
@@ -3519,6 +3590,20 @@ export function createApp(
           now,
         )
         .first<NoteRow>()
+      // Track cards in a separate table so the picker can count them without
+      // parsing notes or reading the review queue per book.
+      const cards = parseCards(text)
+      if (cards.length > 0) {
+        await db.batch(
+          cards.map((card) =>
+            db
+              .prepare(
+                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+              )
+              .bind(owner, note!.id, cardKey(card.question)),
+          ),
+        )
+      }
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(
@@ -3679,6 +3764,20 @@ export function createApp(
         )
         .bind(crypto.randomUUID(), owner, noteSubjectId, title, text, now, now)
         .first<NoteRow>()
+      // Track cards in a separate table so the picker can count them without
+      // parsing notes or reading the review queue per book.
+      const cards = parseCards(text)
+      if (cards.length > 0) {
+        await db.batch(
+          cards.map((card) =>
+            db
+              .prepare(
+                'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+              )
+              .bind(owner, note!.id, cardKey(card.question)),
+          ),
+        )
+      }
       return c.json({ note: mapNote(note!), remaining: quota.remaining })
     } catch (error) {
       return c.json(

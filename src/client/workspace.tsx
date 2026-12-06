@@ -441,7 +441,8 @@ export function WorkspaceProvider({
             title: gone.title,
             origin: gone.origin,
             body: gone.body,
-          } as SourceInput).then(() => undefined),
+            kind: gone.kind,
+          }).then(() => undefined),
         )
     },
     [data.sources, offerUndo, saveSource],

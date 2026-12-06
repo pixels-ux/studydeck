@@ -272,7 +272,7 @@ export default function Library({
   }
 
   async function remove(source: Source) {
-    if (!window.confirm(`Remove “${source.title}” from your material?`)) return
+    // No question first: the undo strip takes it back, as on every other page.
     setError('')
     try {
       await deleteSource(source.id)

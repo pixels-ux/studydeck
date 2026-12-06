@@ -173,7 +173,6 @@ export default function Notes({
   }
 
   async function remove(note: Note) {
-    if (!window.confirm(`Delete “${note.title}”?`)) return
     try {
       await deleteNote(note.id)
       const next = data.notes.find((item) => item.id !== note.id) ?? null

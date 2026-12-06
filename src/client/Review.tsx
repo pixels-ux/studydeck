@@ -61,8 +61,9 @@ const GRADES: {
 ]
 
 /**
- * Today's flashcards. The Library already writes the decks; this screen only
- * asks how well you knew each card and stores the next date.
+ * Today's flashcards. Decks come from the Library's transformations or from a
+ * note the student wrote as Q:/A: pairs; this screen only asks how well you
+ * knew each card and stores the next date.
  */
 export default function Review({
   onNavigate,
@@ -277,6 +278,12 @@ export default function Review({
 
   // Where the daily queue pulls from: the decks, and what each one owes.
   const dueToday = (queue?.summary.due ?? 0) + (queue?.summary.fresh ?? 0)
+  /** Cards written by hand live in Notes, so that is where this ends. */
+  const writeCards = () => {
+    sessionStorage.setItem('studydeck:newDeck', '1')
+    onNavigate('notes')
+  }
+
   const deckDue = (decks ?? []).reduce(
     (sum, deck) => sum + deck.due + deck.fresh,
     0,
@@ -368,14 +375,19 @@ export default function Review({
         ) : decks.length === 0 ? (
           <section className="card review-empty">
             <p className="eyebrow">No decks yet</p>
-            <h3>Your decks are waiting to be made</h3>
+            <h3>Write the cards yourself, or have the Library make them</h3>
             <p className="muted">
-              In the Library, open a chapter and press <strong>Flashcards</strong> — one
-              item or a whole subject. Each deck shows up here with the cards it
-              feeds into the daily queue.
+              Start a deck in Notes and write one question on a{' '}
+              <strong>Q:</strong> line with its answer on the next{' '}
+              <strong>A:</strong> line — that needs no key and works offline at
+              your desk. With a key, the Library can turn a chapter into a deck
+              for you.
             </p>
             <div className="form-actions">
-              <button className="btn primary" onClick={() => onNavigate('library')}>
+              <button className="btn primary" onClick={writeCards}>
+                Write cards in Notes
+              </button>
+              <button className="btn ghost" onClick={() => onNavigate('library')}>
                 Open the Library
               </button>
             </div>
@@ -384,13 +396,17 @@ export default function Review({
           <section className="card">
             <div className="card-head">
               <h3>Every deck</h3>
+              <button className="btn ghost small" onClick={writeCards}>
+                Write cards
+              </button>
               <span className="count">
                 {decks.length} {decks.length === 1 ? 'deck' : 'decks'}
               </span>
             </div>
             <p className="muted deck-intro">
               Due today is what the queue can hand out now, and a new card counts
-              as due. Open a deck to review just its cards.
+              as due. A deck is a note written as Q:/A: pairs, or one the Library
+              made. Open a deck to review just its cards.
             </p>
             <table className="deck-table">
               <thead>
@@ -617,14 +633,19 @@ export default function Review({
         {viewBar}
         <section className="card review-empty">
           <p className="eyebrow">Nothing to review yet</p>
-          <h3>Your decks are waiting to be made</h3>
+          <h3>Write the cards yourself, or have the Library make them</h3>
           <p className="muted">
-            In the Library, open a chapter and press <strong>Flashcards</strong> — one
-            item or a whole subject. Studydeck then brings a few back each day until
-            they stick.
+            Start a deck in Notes and write one question on a{' '}
+            <strong>Q:</strong> line with its answer on the next{' '}
+            <strong>A:</strong> line. Studydeck then brings a few back each day
+            until they stick, and the Library can make a deck from a chapter once
+            a key is connected.
           </p>
           <div className="form-actions">
-            <button className="btn primary" onClick={() => onNavigate('library')}>
+            <button className="btn primary" onClick={writeCards}>
+              Write cards in Notes
+            </button>
+            <button className="btn ghost" onClick={() => onNavigate('library')}>
               Open the Library
             </button>
           </div>

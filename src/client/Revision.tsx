@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Note } from '../shared/types'
 import { deckFileName, toAnkiCsv } from './anki'
-import { parseCards, parseSlides, revisionKindOf } from './revision'
+import { noteRevisionKind, parseCards, parseSlides } from './revision'
 
 /** Flip through the cards, or step through the slides, of one note. */
 export default function Revision({
@@ -11,7 +11,7 @@ export default function Revision({
   note: Note
   onClose: () => void
 }) {
-  const kind = revisionKindOf(note.title)
+  const kind = noteRevisionKind(note.title, note.body)
   const cards = kind === 'cards' ? parseCards(note.body) : []
   const slides = kind === 'slides' ? parseSlides(note.body) : []
   const total = kind === 'cards' ? cards.length : slides.length

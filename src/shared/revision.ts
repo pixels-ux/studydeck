@@ -15,6 +15,20 @@ export function revisionKindOf(title: string): RevisionKind | null {
 }
 
 /**
+ * What a note can be revised as: an explicit Library deck ("Flashcards ·" or
+ * "Slides ·"), or any note the student wrote as Q:/A: pairs. Written cards need
+ * no model, so a note becomes a deck the moment it has one pair.
+ */
+export function noteRevisionKind(
+  title: string,
+  body: string,
+): RevisionKind | null {
+  const named = revisionKindOf(title)
+  if (named) return named
+  return parseCards(body).length ? 'cards' : null
+}
+
+/**
  * A card's handle across reloads and edits: the question, not its place, so
  * inserting a card above it does not move its review history to another card.
  */

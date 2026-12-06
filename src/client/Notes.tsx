@@ -1,11 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { unitsFor } from '../shared/curriculum'
 import type { Note, NoteInput } from '../shared/types'
 import { fmtDate, isoOf } from './dates'
 import Revision from './Revision'
-import { revisionKindOf } from './revision'
+import { noteRevisionKind, parseCards } from './revision'
 import { useWorkspace } from './workspace'
 
 const emptyDraft: NoteInput = { subjectId: null, title: '', body: '' }
+
+/** The blank a chapter deck starts from: the format, and nothing to review yet. */
+const deckTemplate = (chapter: string) =>
+  `Write one question on a Q: line and its answer on the next A: line.` +
+  (chapter ? `\nEvery pair below is a card for ${chapter}.` : '') +
+  '\n\nQ: \nA: \n'
 
 function draftOf(note: Note | null): NoteInput {
   return note
@@ -30,6 +37,9 @@ export default function Notes({
   )
   const [query, setQuery] = useState('')
   const [subjectFilter, setSubjectFilter] = useState('')
+  const [deckOpen, setDeckOpen] = useState(false)
+  const [deckSubject, setDeckSubject] = useState('')
+  const [deckChapter, setDeckChapter] = useState('')
   const [busy, setBusy] = useState(false)
   const [revising, setRevising] = useState(false)
   const [error, setError] = useState('')
@@ -52,6 +62,13 @@ export default function Notes({
       setSelectedId(wanted)
       setCreating(false)
     }
+  }, [])
+
+  // The Review screen sends a student here to start a deck of their own.
+  useEffect(() => {
+    if (!sessionStorage.getItem('studydeck:newDeck')) return
+    sessionStorage.removeItem('studydeck:newDeck')
+    setDeckOpen(true)
   }, [])
 
   // The search box can open a note directly.
@@ -83,8 +100,45 @@ export default function Notes({
   const subjectColor = (id: string | null) =>
     data.subjects.find((subject) => subject.id === id)?.color ?? '#7b857d'
 
+  const classLevel = data.profile?.classLevel ?? 10
+  const deckChapters = deckSubject
+    ? unitsFor(
+        classLevel,
+        data.subjects.find((subject) => subject.id === deckSubject)?.name ?? '',
+      )
+    : []
+
+  /** A deck is a note whose cards the student writes, so it opens for writing. */
+  async function makeDeck(event: FormEvent) {
+    event.preventDefault()
+    const subject =
+      data.subjects.find((item) => item.id === deckSubject) ?? null
+    const chapter = deckChapter.trim()
+    const title = `Flashcards · ${subject ? `${subject.name} · ` : ''}${
+      chapter || 'My cards'
+    }`
+    setBusy(true)
+    setError('')
+    try {
+      const made = await saveNote({
+        subjectId: subject?.id ?? null,
+        title: title.slice(0, 120),
+        body: deckTemplate(chapter),
+      })
+      setDeckOpen(false)
+      setDeckChapter('')
+      setCreating(false)
+      setSelectedId(made.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not start that deck.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function startNew() {
     setCreating(true)
+    setDeckOpen(false)
     setSelectedId(null)
     setDraft({ ...emptyDraft, subjectId: subjectFilter || null })
     setError('')
@@ -134,12 +188,19 @@ export default function Notes({
   }
 
   const words = draft.body.trim() ? draft.body.trim().split(/\s+/).length : 0
+  const draftCards = parseCards(draft.body).length
 
   return (
     <div className="notes-layout">
       <section className="card note-list">
         <div className="card-head">
           <h3>Notebook</h3>
+          <button
+            className="btn ghost small"
+            onClick={() => setDeckOpen((open) => !open)}
+          >
+            {deckOpen ? 'Close' : 'New deck'}
+          </button>
           <button className="btn primary small" onClick={startNew}>
             New note
           </button>
@@ -164,6 +225,58 @@ export default function Notes({
             </option>
           ))}
         </select>
+        {deckOpen ? (
+          <form className="deck-form" onSubmit={(event) => void makeDeck(event)}>
+            <p className="field-hint">
+              A deck is a note you write yourself: each Q: and A: pair becomes a
+              card. Choose a chapter to write cards for it.
+            </p>
+            <label className="field">
+              <span>Subject</span>
+              <select
+                value={deckSubject}
+                onChange={(event) => {
+                  setDeckSubject(event.target.value)
+                  setDeckChapter('')
+                }}
+              >
+                <option value="">General</option>
+                {data.subjects.map((subject) => (
+                  <option key={subject.id} value={subject.id}>
+                    {subject.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Chapter</span>
+              <select
+                value={deckChapter}
+                onChange={(event) => setDeckChapter(event.target.value)}
+                disabled={!deckChapters.length}
+              >
+                <option value="">Whole subject</option>
+                {deckChapters.map((chapter) => (
+                  <option key={chapter} value={chapter}>
+                    {chapter}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="form-actions">
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => setDeckOpen(false)}
+              >
+                Cancel
+              </button>
+              <button className="btn primary small" disabled={busy}>
+                Write cards
+              </button>
+            </div>
+          </form>
+        ) : null}
         {filtered.length === 0 ? (
           <p className="empty-line">
             {data.notes.length ? 'No notes match that search.' : 'No notes yet.'}
@@ -240,6 +353,7 @@ export default function Notes({
           <span>Notes</span>
           <textarea
             className="note-body"
+            aria-describedby="note-cards-hint"
             value={draft.body}
             maxLength={8000}
             placeholder="Paste from class, or write it in your own words. The AI study desk works from whatever is here."
@@ -248,12 +362,22 @@ export default function Notes({
             }
           />
         </label>
+        <p className="field-hint" id="note-cards-hint">
+          Write a question on a <strong>Q:</strong> line and its answer on the
+          next <strong>A:</strong> line, and this note becomes flashcards in
+          Review — no key needed.
+        </p>
         <div className="form-footer">
           <span className="muted">
             {words} words · {draft.body.length}/8000 characters
+            {draftCards
+              ? ` · ${draftCards} card${draftCards === 1 ? '' : 's'} for Review`
+              : ''}
           </span>
           <div className="form-actions">
-            {selected && !creating && revisionKindOf(selected.title) ? (
+            {selected &&
+            !creating &&
+            noteRevisionKind(selected.title, selected.body) ? (
               <button
                 className="btn ghost"
                 disabled={busy}

@@ -4547,3 +4547,27 @@ a.btn {
 .ai-needed .btn {
   flex: 0 0 auto;
 }
+
+/* Starting a deck by hand, in the notebook, without a key. */
+.deck-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.deck-form .field {
+  gap: 4px;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}

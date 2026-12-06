@@ -1270,7 +1270,14 @@ export function createApp(
     const today = localToday()
     // The count is every notebook's, so a deck in another book still shows.
     const books = await notebooks(baseOwner)
-    const review = await reviewAcross(db, books, today, 0)
+    const review = await reviewAcross(
+      db,
+      books,
+      today,
+      0,
+      undefined,
+      baseOwner,
+    )
     const stats = await reviewStats(db, owner, today)
     return {
       notebooks: books,
@@ -3690,7 +3697,13 @@ export function createApp(
     const owners = books.map((book) => scopedOwner(book.id, c.get('baseOwner')))
     if (practice) {
       // Practice ignores the due date: the point is to fix a card early.
-      const missed = await reviewMistakes(db, books, today, PRACTICE_LIMIT)
+      const missed = await reviewMistakes(
+        db,
+        books,
+        today,
+        PRACTICE_LIMIT,
+        c.get('baseOwner'),
+      )
       return c.json({
         cards: missed.cards,
         summary: {
@@ -3702,7 +3715,14 @@ export function createApp(
         undo: await undoAvailableAcross(db, owners),
       })
     }
-    const queue = await reviewAcross(db, books, today, limit, deck)
+    const queue = await reviewAcross(
+      db,
+      books,
+      today,
+      limit,
+      deck,
+      c.get('baseOwner'),
+    )
     // The Undo button only appears when there is still an answer to take back.
     return c.json({ ...queue, undo: await undoAvailableAcross(db, owners, deck) })
   })
@@ -3711,7 +3731,9 @@ export function createApp(
   app.get('/api/review/mistakes', async (c) => {
     const books = await notebooks(c.get('baseOwner'))
     const today = localToday()
-    return c.json(await reviewMistakes(db, books, today, 100))
+    return c.json(
+      await reviewMistakes(db, books, today, 100, c.get('baseOwner')),
+    )
   })
 
   /** Every deck and the counts that feed today's queue, for the All decks view. */

@@ -4,6 +4,7 @@
  */
 export {
   cardKey,
+  noteRevisionKind,
   parseCards,
   parseSlides,
   revisionKindOf,

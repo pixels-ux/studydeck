@@ -1,4 +1,8 @@
-import { cardKey, parseCards, revisionKindOf } from '../shared/revision.ts'
+import {
+  cardKey,
+  noteRevisionKind,
+  parseCards,
+} from '../shared/revision.ts'
 import { addDays, nextReview, REVIEW_RESULTS } from '../shared/review.ts'
 import type {
   ReviewCard,
@@ -7,7 +11,7 @@ import type {
   ReviewStats,
   ReviewSummary,
 } from '../shared/types.ts'
-import { scopedOwner } from './db.ts'
+import { BASE_OWNER, scopedOwner } from './db.ts'
 import type { SqlDatabase } from './sql.ts'
 
 /** A notebook a review queue can draw from. */
@@ -31,11 +35,13 @@ export type ReviewRow = {
   reviewed_at: number
 }
 
+// Every note, because a note the student wrote as Q:/A: pairs is a deck too.
+// The kind is judged in `scanDecks`, which reads the body.
 const cardNotes = (db: SqlDatabase, owner: string) =>
   db
     .prepare(
       `SELECT id, subject_id, title, body FROM study_notes
-       WHERE owner_sub = ? AND title LIKE 'Flashcards ·%'
+       WHERE owner_sub = ?
        ORDER BY updated_at DESC`,
     )
     .bind(owner)
@@ -97,7 +103,8 @@ async function scanDecks(
 
   const decks: ScannedDeck[] = []
   for (const note of notes.results) {
-    if (revisionKindOf(note.title) !== 'cards') continue
+    // A Library deck, or a note the student wrote as Q:/A: pairs.
+    if (noteRevisionKind(note.title, note.body) !== 'cards') continue
     const seen = new Set<string>()
     const cards: ScannedCard[] = []
     for (const card of parseCards(note.body)) {
@@ -255,6 +262,7 @@ export async function reviewAcross(
   today: string,
   limit = 40,
   noteId?: string,
+  baseOwner = BASE_OWNER,
 ): Promise<{ cards: ReviewCard[]; summary: ReviewSummary }> {
   const due: ReviewCard[] = []
   const fresh: ReviewCard[] = []
@@ -266,7 +274,7 @@ export async function reviewAcross(
   for (const book of books) {
     const queue = await reviewQueue(
       db,
-      scopedOwner(book.id),
+      scopedOwner(book.id, baseOwner),
       today,
       Number.MAX_SAFE_INTEGER,
       noteId,
@@ -309,10 +317,11 @@ export async function reviewMistakes(
   books: ReviewBook[],
   today: string,
   limit = 0,
+  baseOwner = BASE_OWNER,
 ): Promise<{ cards: ReviewCard[]; total: number }> {
   const cards: ReviewCard[] = []
   for (const book of books) {
-    const decks = await scanDecks(db, scopedOwner(book.id), book)
+    const decks = await scanDecks(db, scopedOwner(book.id, baseOwner), book)
     for (const deck of decks)
       for (const card of deck.cards) {
         if (!card.state?.lapses || card.state.last_result !== 'again') continue
@@ -472,7 +481,7 @@ export async function gradeCard(
     )
     .bind(noteId, owner)
     .first<CardNoteRow>()
-  if (!note || revisionKindOf(note.title) !== 'cards')
+  if (!note || noteRevisionKind(note.title, note.body) !== 'cards')
     return { ok: false, reason: 'note' }
 
   const card = parseCards(note.body).find(
@@ -727,7 +736,7 @@ async function undoFor(
     )
     .bind(undo.note_id, owner)
     .first<CardNoteRow>()
-  if (!note || revisionKindOf(note.title) !== 'cards') {
+  if (!note || noteRevisionKind(note.title, note.body) !== 'cards') {
     await clear()
     return { ok: false, reason: 'note' }
   }

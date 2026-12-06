@@ -88,17 +88,18 @@ test('notes with no pairs stay notes, and a slides deck stays slides', async () 
 
 test('a deck started for a chapter is empty until an answer is written', async () => {
   const app = createApp(openDatabase(':memory:'), {})
+  // A new deck starts as a title and nothing else: no instruction text and no
+  // empty Q:/A: pair left behind in the student's notebook.
   const id = await note(
     app,
     'Flashcards · Science · Light – Reflection and Refraction',
-    [
-      'Write one question on a Q: line and its answer on the next A: line.',
-      'Every pair below is a card for Light – Reflection and Refraction.',
-      '',
-      'Q: ',
-      'A: ',
-    ].join('\n'),
+    '',
   )
+
+  const workspace = (await (await call(app, '/api/data')).json()) as {
+    notes: { id: string; body: string }[]
+  }
+  expect(workspace.notes.find((note) => note.id === id)?.body).toBe('')
 
   const empty = (await (
     await call(app, '/api/review/decks')
@@ -122,6 +123,27 @@ test('a deck started for a chapter is empty until an answer is written', async (
   ).json()) as { decks: { noteId: string; total: number }[] }
   expect(decks.decks).toHaveLength(1)
   expect(decks.decks[0]).toMatchObject({ noteId: id, total: 1 })
+})
+
+test('a note still needs a title or some words', async () => {
+  const app = createApp(openDatabase(':memory:'), {})
+  const blank = await call(app, '/api/notes', 'POST', {
+    subjectId: null,
+    title: '',
+    body: '',
+  })
+  expect(blank.status).toBe(400)
+
+  const titled = await call(app, '/api/notes', 'POST', {
+    subjectId: null,
+    title: 'Names to learn',
+    body: '',
+  })
+  expect(titled.status).toBe(201)
+  expect((await titled.json()).note).toMatchObject({
+    title: 'Names to learn',
+    body: '',
+  })
 })
 
 /*

@@ -4571,3 +4571,56 @@ a.btn {
   line-height: 1.5;
   color: var(--muted);
 }
+
+/* How many cards a note hands to Review, at a glance in the notebook. */
+.note-item-tag {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Two buttons beside a card title keep their labels on one line. */
+.card-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The notebook head holds a title and two buttons in a narrow card. */
+.note-list .card-head {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.note-list .card-head .card-actions {
+  margin-left: auto;
+}
+
+.card-actions .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* A card tag must not widen the notebook: the title ellipsizes instead. */
+.note-list,
+.note-item,
+.note-item-head,
+.note-item-head strong {
+  min-width: 0;
+}
+
+.note-item-head strong {
+  flex: 0 1 auto;
+}

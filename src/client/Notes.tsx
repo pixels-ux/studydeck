@@ -8,11 +8,12 @@ import { useWorkspace } from './workspace'
 
 const emptyDraft: NoteInput = { subjectId: null, title: '', body: '' }
 
-/** The blank a chapter deck starts from: the format, and nothing to review yet. */
-const deckTemplate = (chapter: string) =>
-  `Write one question on a Q: line and its answer on the next A: line.` +
-  (chapter ? `\nEvery pair below is a card for ${chapter}.` : '') +
-  '\n\nQ: \nA: \n'
+/** How many cards a note gives Review, or null when the note is not a deck. */
+function deckCards(note: Note): number | null {
+  return noteRevisionKind(note.title, note.body) === 'cards'
+    ? parseCards(note.body).length
+    : null
+}
 
 function draftOf(note: Note | null): NoteInput {
   return note
@@ -120,10 +121,12 @@ export default function Notes({
     setBusy(true)
     setError('')
     try {
+      // An empty note: the editor's own hint carries the format, so the
+      // notebook keeps no scaffolding to delete later.
       const made = await saveNote({
         subjectId: subject?.id ?? null,
         title: title.slice(0, 120),
-        body: deckTemplate(chapter),
+        body: '',
       })
       setDeckOpen(false)
       setDeckChapter('')
@@ -189,21 +192,28 @@ export default function Notes({
 
   const words = draft.body.trim() ? draft.body.trim().split(/\s+/).length : 0
   const draftCards = parseCards(draft.body).length
+  // Slides always revise; a card deck only once there is a card to flip.
+  const canRevise = selected
+    ? noteRevisionKind(selected.title, selected.body) === 'slides' ||
+      parseCards(selected.body).length > 0
+    : false
 
   return (
     <div className="notes-layout">
       <section className="card note-list">
         <div className="card-head">
           <h3>Notebook</h3>
-          <button
-            className="btn ghost small"
-            onClick={() => setDeckOpen((open) => !open)}
-          >
-            {deckOpen ? 'Close' : 'New deck'}
-          </button>
-          <button className="btn primary small" onClick={startNew}>
-            New note
-          </button>
+          <div className="card-actions">
+            <button
+              className="btn ghost small"
+              onClick={() => setDeckOpen((open) => !open)}
+            >
+              {deckOpen ? 'Close' : 'New deck'}
+            </button>
+            <button className="btn primary small" onClick={startNew}>
+              New note
+            </button>
+          </div>
         </div>
         <input
           className="search"
@@ -299,6 +309,11 @@ export default function Notes({
                       style={{ background: subjectColor(note.subjectId) }}
                     />
                     <strong>{note.title}</strong>
+                    {deckCards(note) === null ? null : (
+                      <span className="note-item-tag">
+                        {deckCards(note)} {deckCards(note) === 1 ? 'card' : 'cards'}
+                      </span>
+                    )}
                   </span>
                   <span className="note-item-body">{note.body.slice(0, 90)}</span>
                   <span className="note-item-foot">
@@ -356,7 +371,11 @@ export default function Notes({
             aria-describedby="note-cards-hint"
             value={draft.body}
             maxLength={8000}
-            placeholder="Paste from class, or write it in your own words. The AI study desk works from whatever is here."
+            placeholder={
+              draft.title.trim().startsWith('Flashcards ·')
+                ? 'Q: your question on one line, then A: its answer on the next. One pair is one card.'
+                : 'Paste from class, or write it in your own words. The AI study desk works from whatever is here.'
+            }
             onChange={(event) =>
               setDraft((current) => ({ ...current, body: event.target.value }))
             }
@@ -375,9 +394,7 @@ export default function Notes({
               : ''}
           </span>
           <div className="form-actions">
-            {selected &&
-            !creating &&
-            noteRevisionKind(selected.title, selected.body) ? (
+            {selected && !creating && canRevise ? (
               <button
                 className="btn ghost"
                 disabled={busy}

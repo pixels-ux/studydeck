@@ -264,14 +264,16 @@ function parseNote(body: Record<string, unknown>): NoteInput | null {  if (typeo
   const noteBody = typeof body.body === 'string' ? body.body : ''
   const subjectId = optionalIdentifier(body.subjectId)
   if (subjectId === undefined) return null
+  const named = clean(body.title, 120)
   const title =
-    clean(body.title, 120) ||
+    named ||
     noteBody
       .split('\n')[0]!
       .trim()
       .slice(0, 80) ||
     'Untitled note'
-  if (!noteBody.trim()) return null
+  // A deck starts empty: a title on its own is a note still to be written.
+  if (!noteBody.trim() && !named) return null
   return { subjectId, title, body: noteBody }
 }
 

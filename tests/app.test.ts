@@ -324,7 +324,8 @@ test('timetable, revision plan and validation rules hold', async () => {
   for (const [path, body] of [
     ['/api/subjects', { name: '   ' }],
     ['/api/tasks', { title: '', priority: 'normal', done: false }],
-    ['/api/notes', { title: 'Empty', body: '   ' }],
+    // A real title is enough for a note now, so this one is whitespace only.
+    ['/api/notes', { title: '   ', body: '   ' }],
   ] as const) {
     expect((await call(path, 'POST', body)).status).toBe(400)
   }

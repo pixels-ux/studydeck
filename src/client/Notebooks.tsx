@@ -176,11 +176,14 @@ export default function Notebooks({
   }
 
   async function remove(id: string) {
-    await play(id, async () => {
-      await deleteNotebook(id)
-      setConfirming('')
+    try {
+      await play(id, async () => {
+        await deleteNotebook(id)
+        setConfirming('')
+      })
+    } finally {
       onClose()
-    })
+    }
   }
 
   const books = data.notebooks

@@ -214,11 +214,20 @@ test('a deck whose cards were never counted is repaired on the next start', asyn
 
   // A fresh process on the same database, like a worker starting up: the repair
   // runs again instead of deciding it already had its one turn.
+  // Counts the card rows a start tries to add, so a start that finds nothing
+  // missing is seen to write nothing.
+  let added = 0
   const cold = () =>
     new Proxy(db, {
       get(target, property, receiver) {
         const value = Reflect.get(target, property, receiver)
-        return typeof value === 'function' ? value.bind(target) : value
+        if (typeof value !== 'function') return value
+        if (property === 'prepare')
+          return (sql: string) => {
+            if (/INSERT[^;]*INTO\s+card_entries/i.test(sql)) added += 1
+            return target.prepare(sql)
+          }
+        return value.bind(target)
       },
     }) as unknown as SqlDatabase
   const summaries = async () =>
@@ -228,9 +237,12 @@ test('a deck whose cards were never counted is repaired on the next start', asyn
 
   await ensureSchema(cold())
   expect((await summaries())[home.notebookId]?.cardsDue).toBe(3)
-  // Running it a second time adds the same keys again without a conflict.
+  expect(added).toBe(2)
+
+  // The next start finds the inventory already complete and writes nothing.
   await ensureSchema(cold())
   expect((await summaries())[home.notebookId]?.cardsDue).toBe(3)
+  expect(added).toBe(2)
 })
 
 test('a deleted notebook keeps its work until its undo window closes', async () => {

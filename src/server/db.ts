@@ -597,13 +597,35 @@ export function cardEntryStatements(
  * first request and adds only the keys that are missing.
  */
 async function backfillCardEntries(db: SqlDatabase): Promise<void> {
-  const notes = await db
-    .prepare('SELECT owner_sub, id, body FROM study_notes')
-    .all<{ owner_sub: string; id: string; body: string }>()
+  const [notes, tracked] = await Promise.all([
+    db
+      .prepare('SELECT owner_sub, id, body FROM study_notes')
+      .all<{ owner_sub: string; id: string; body: string }>(),
+    db
+      .prepare('SELECT owner_sub, note_id, card_key FROM card_entries')
+      .all<{ owner_sub: string; note_id: string; card_key: string }>(),
+  ])
   if (notes.results.length === 0) return
-  const statements = notes.results.flatMap((note) =>
-    cardEntryStatements(db, note.owner_sub, note.id, note.body),
+  // A database that is already counted — the usual case — is read and left
+  // alone, so starting up costs no writes.
+  const seen = new Set(
+    tracked.results.map((row) => `${row.owner_sub}\u0000${row.note_id}\u0000${row.card_key}`),
   )
+  const statements: SqlStatement[] = []
+  for (const note of notes.results) {
+    for (const card of parseCards(note.body)) {
+      const row = `${note.owner_sub}\u0000${note.id}\u0000${cardKey(card.question)}`
+      if (seen.has(row)) continue
+      seen.add(row)
+      statements.push(
+        db
+          .prepare(
+            'INSERT OR IGNORE INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+          )
+          .bind(note.owner_sub, note.id, cardKey(card.question)),
+      )
+    }
+  }
   // Chunked: a library of decks can hold more statements than one transaction
   // should carry.
   for (let index = 0; index < statements.length; index += 40)

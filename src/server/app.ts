@@ -1165,8 +1165,14 @@ export function createApp(
               (SELECT COUNT(*) FROM tasks WHERE owner_sub = ? AND done = 0) AS tasks_due,
               (SELECT COUNT(*) FROM study_notes WHERE owner_sub = ?) AS notes,
               (SELECT COUNT(*) FROM card_entries WHERE owner_sub = ?) AS total_cards,
-              (SELECT COUNT(*) FROM card_reviews WHERE owner_sub = ? AND (due_date <= ?) ) AS due_cards,
-              (SELECT COUNT(*) FROM card_reviews WHERE owner_sub = ?) AS answered_cards,
+              (SELECT COUNT(*) FROM card_reviews r
+                WHERE r.owner_sub = ? AND r.due_date <= ?
+                  AND EXISTS (SELECT 1 FROM card_entries c
+                    WHERE c.owner_sub = r.owner_sub AND c.note_id = r.note_id AND c.card_key = r.card_key)) AS due_cards,
+              (SELECT COUNT(*) FROM card_reviews r
+                WHERE r.owner_sub = ?
+                  AND EXISTS (SELECT 1 FROM card_entries c
+                    WHERE c.owner_sub = r.owner_sub AND c.note_id = r.note_id AND c.card_key = r.card_key)) AS answered_cards,
               (SELECT COUNT(*) FROM sources WHERE owner_sub = ?) AS material,
               (SELECT COUNT(*) FROM syllabus_progress WHERE owner_sub = ?) AS chapters`,
           )
@@ -1182,7 +1188,9 @@ export function createApp(
             chapters: number
           }>()
         // Due cards are due ones plus cards that have never been answered, which
-        // is what the queue treats as due today.
+        // is what the queue treats as due today. Only answers to cards the deck
+        // still holds count: rewriting a question makes a new card, and the
+        // answer to the old one must not stand in for it.
         const cardsDue = ((row?.total_cards ?? 0) - (row?.answered_cards ?? 0)) + (row?.due_cards ?? 0)
         return [
           book.id,

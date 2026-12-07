@@ -149,6 +149,43 @@ test('the picker says how many cards each notebook has due', async () => {
   expect((await summaries())[open]?.cardsDue).toBe(0)
 })
 
+test('a rewritten question is a new card, not an answered one', async () => {
+  const { call, summaries, data } = make()
+  const open = (await data()).notebookId
+  const saved = (await (
+    await call('/api/notes', 'POST', {
+      title: 'Cells',
+      body: 'Q: What is a cell?\nA: The unit of life.',
+    })
+  ).json()) as { note: { id: string } }
+  const queue = (await (await call('/api/review')).json()) as {
+    cards: { key: string }[]
+  }
+  const answered = await call('/api/review', 'POST', {
+    noteId: saved.note.id,
+    cardKey: queue.cards[0]!.key,
+    result: 'good',
+  })
+  expect(answered.status).toBe(200)
+  // Answered well: the one card is scheduled for tomorrow, so nothing is due.
+  expect((await summaries())[open]?.cardsDue).toBe(0)
+
+  // Rewriting the question leaves a card nobody has answered, so one is due.
+  await call(`/api/notes/${saved.note.id}`, 'PATCH', {
+    title: 'Cells',
+    body: 'Q: What is a nucleus?\nA: The control centre of the cell.',
+  })
+  expect((await summaries())[open]?.cardsDue).toBe(1)
+
+  // A note with no cards left owes nothing: the old answer cannot make the
+  // count go below zero.
+  await call(`/api/notes/${saved.note.id}`, 'PATCH', {
+    title: 'Cells',
+    body: 'A cell is the unit of life.',
+  })
+  expect((await summaries())[open]?.cardsDue).toBe(0)
+})
+
 test('a deck whose cards were never counted is repaired on the next start', async () => {
   const db = openDatabase(':memory:')
   await ensureSchema(db)

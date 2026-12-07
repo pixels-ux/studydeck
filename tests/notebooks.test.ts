@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test'
 import { openDatabase } from '../src/node/sqlite'
 import { createApp } from '../src/server/app'
 import type { NotebookSummary, Notebook, WorkspaceData } from '../src/shared/types'
-import { scopedOwner } from '../src/server/db'
+import { ensureSchema, scopedOwner } from '../src/server/db'
+import type { SqlDatabase } from '../src/server/sql'
+import { cardKey } from '../src/shared/revision'
 
 /*
  * A student can keep several notebooks. Opening one should be a choice between
@@ -145,6 +147,53 @@ test('the picker says how many cards each notebook has due', async () => {
   )
   expect((await summaries())[second]?.cardsDue).toBe(2)
   expect((await summaries())[open]?.cardsDue).toBe(0)
+})
+
+test('a deck whose cards were never counted is repaired on the next start', async () => {
+  const db = openDatabase(':memory:')
+  await ensureSchema(db)
+  const home = (await (
+    await createApp(db).request('http://localhost/api/data')
+  ).json()) as WorkspaceData
+  const owner = scopedOwner(home.notebookId)
+  const write = (id: string, body: string) =>
+    db
+      .prepare(
+        'INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, 1, 1)',
+      )
+      .bind(id, owner, id, body)
+      .run()
+
+  // One deck the app counted as it was saved...
+  await write('counted', 'Q: a?\nA: b.')
+  await db
+    .prepare(
+      'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+    )
+    .bind(owner, 'counted', cardKey('a?'))
+    .run()
+  // ...and one that arrived without its inventory, the way an import used to.
+  await write('missed', 'Q: c?\nA: d.\n\nQ: e?\nA: f.')
+
+  // A fresh process on the same database, like a worker starting up: the repair
+  // runs again instead of deciding it already had its one turn.
+  const cold = () =>
+    new Proxy(db, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }) as unknown as SqlDatabase
+  const summaries = async () =>
+    ((await (
+      await createApp(cold()).request('http://localhost/api/notebooks')
+    ).json()) as { summaries: Record<string, NotebookSummary> }).summaries
+
+  await ensureSchema(cold())
+  expect((await summaries())[home.notebookId]?.cardsDue).toBe(3)
+  // Running it a second time adds the same keys again without a conflict.
+  await ensureSchema(cold())
+  expect((await summaries())[home.notebookId]?.cardsDue).toBe(3)
 })
 
 test('a deleted notebook keeps its work until its undo window closes', async () => {

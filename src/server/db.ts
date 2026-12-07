@@ -568,33 +568,46 @@ export function ensureSchema(db: SqlDatabase): Promise<void> {
 }
 
 /**
- * On the first run after the card_entries table was added, populate it for every
- * existing note that has Q/A cards. After that, notes are tracked as they are
- * created or edited, so this only runs once per database.
+ * The rows that put one deck's cards in the inventory, ready to batch with the
+ * rest of a write. A key that is already there is left as it is: that makes a
+ * repair pass safe to run again, and safe when two workers start on the same
+ * database at once.
+ */
+export function cardEntryStatements(
+  db: SqlDatabase,
+  owner: string,
+  noteId: string,
+  body: string,
+): SqlStatement[] {
+  return parseCards(body).map((card) =>
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
+      )
+      .bind(owner, noteId, cardKey(card.question)),
+  )
+}
+
+/**
+ * Brings the card inventory up to date for every note that holds Q/A cards.
+ * Notes are counted as they are created or edited, but a deck can arrive some
+ * other way — read out of a backup into a database that already has cards, or
+ * written before the inventory existed — and would otherwise never be counted,
+ * leaving the picker saying a deck has nothing due. Runs on each database's
+ * first request and adds only the keys that are missing.
  */
 async function backfillCardEntries(db: SqlDatabase): Promise<void> {
-  const existing = await db
-    .prepare('SELECT COUNT(*) AS n FROM card_entries LIMIT 1')
-    .first<{ n: number }>()
-  if (existing && existing.n > 0) return
   const notes = await db
     .prepare('SELECT owner_sub, id, body FROM study_notes')
     .all<{ owner_sub: string; id: string; body: string }>()
   if (notes.results.length === 0) return
-  const statements: SqlStatement[] = []
-  for (const note of notes.results) {
-    const cards = parseCards(note.body)
-    for (const card of cards)
-      statements.push(
-        db
-          .prepare(
-            'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-          )
-          .bind(note.owner_sub, note.id, cardKey(card.question)),
-      )
-  }
-  if (statements.length > 0)
-    await db.batch(statements)
+  const statements = notes.results.flatMap((note) =>
+    cardEntryStatements(db, note.owner_sub, note.id, note.body),
+  )
+  // Chunked: a library of decks can hold more statements than one transaction
+  // should carry.
+  for (let index = 0; index < statements.length; index += 40)
+    await db.batch(statements.slice(index, index + 40))
 }
 
 export type NotebookRow = { id: string; name: string; created_at: number }

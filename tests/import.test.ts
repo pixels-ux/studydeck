@@ -225,6 +225,25 @@ test('a backup restores every notebook it holds', async () => {
   expect(data.sessions[0]?.studiedMin).toBe(25)
 })
 
+test('a restored deck brings its cards, so the picker counts them', async () => {
+  const source = harness()
+  const saved = await source.call('/api/notes', 'POST', {
+    title: 'Cells',
+    body: 'Q: What is a cell?\nA: The unit of life.\n\nQ: What are chromosomes?\nA: Threads of DNA.',
+  })
+  expect(saved.status).toBe(201)
+  const file = await backupOf(source.db)
+
+  const target = harness()
+  expect((await target.call('/api/import', 'POST', file)).status).toBe(200)
+  const landed = await target.data()
+  const notebooks = (await (await target.call('/api/notebooks')).json()) as {
+    summaries: Record<string, { cardsDue: number }>
+  }
+  // Neither card has been answered, so both are waiting in the queue.
+  expect(notebooks.summaries[landed.notebookId]?.cardsDue).toBe(2)
+})
+
 test('importing the same file twice adds nothing the second time', async () => {
   const source = harness()
   const sourceData = await source.data()

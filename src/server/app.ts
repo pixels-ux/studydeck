@@ -71,12 +71,9 @@ import {
   undoAvailableAcross,
   undoLastReviewAcross,
 } from './review.ts'
-import {
-  cardKey,
-  parseCards,
-} from '../shared/revision.ts'
 import type { SqlDatabase, SqlStatement } from './sql'
 import {
+  cardEntryStatements,
   ensureSchema,
   mapAiAction,
   mapDayLog,
@@ -179,17 +176,8 @@ async function syncCardEntries(db: SqlDatabase, owner: string, noteId: string, b
     .prepare('DELETE FROM card_entries WHERE owner_sub = ? AND note_id = ?')
     .bind(owner, noteId)
     .run()
-  const cards = parseCards(body)
-  if (cards.length === 0) return
-  await db.batch(
-    cards.map((card) =>
-      db
-        .prepare(
-          'INSERT INTO card_entries (owner_sub, note_id, card_key) VALUES (?, ?, ?)',
-        )
-        .bind(owner, noteId, cardKey(card.question)),
-    ),
-  )
+  const statements = cardEntryStatements(db, owner, noteId, body)
+  if (statements.length > 0) await db.batch(statements)
 }
 
 function whole(value: unknown, min: number, max: number): number | null {
@@ -2079,6 +2067,9 @@ export function createApp(
           ),
       )
       added.notes += 1
+      // A deck that arrives with the file brings its cards with it, so the
+      // picker counts them as soon as the import finishes.
+      statements.push(...cardEntryStatements(db, owner, note.id, note.input.body))
     }
 
     for (const action of backup.actions) {

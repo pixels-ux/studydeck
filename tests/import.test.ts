@@ -244,6 +244,69 @@ test('a restored deck brings its cards, so the picker counts them', async () => 
   expect(notebooks.summaries[landed.notebookId]?.cardsDue).toBe(2)
 })
 
+test('a backup read into another account brings its cards', async () => {
+  /*
+   * One server, two workspaces: a guest saves a deck, signs in, and reads the
+   * file back into the account. The notebook the file came from still holds its
+   * id, so the copy cannot reuse it — and the copy's cards must be counted.
+   */
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {}, {
+    getUser: (request) => {
+      const sub = request.headers.get('x-test-user')
+      return sub ? { sub } : null
+    },
+  })
+  const call = (
+    sub: string,
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    notebook?: string,
+  ) =>
+    app.request(`http://localhost${path}`, {
+      method,
+      headers: {
+        Origin: 'http://localhost',
+        'Content-Type': 'application/json',
+        'x-test-user': sub,
+        ...(notebook ? { 'x-notebook': notebook } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+
+  const made = (await (
+    await call('guest-a', '/api/notebooks', 'POST', { name: 'Biology' })
+  ).json()) as { notebook: { id: string; name: string } }
+  const saved = await call(
+    'guest-a',
+    '/api/notes',
+    'POST',
+    {
+      title: 'Cells',
+      body: 'Q: What is a cell?\nA: The unit of life.\n\nQ: What are chromosomes?\nA: Threads of DNA.',
+    },
+    made.notebook.id,
+  )
+  expect(saved.status).toBe(201)
+  const file = (await (
+    await call('guest-a', '/api/export')
+  ).json()) as ExportFile
+
+  const answer = await call('user-b', '/api/import', 'POST', file)
+  expect(answer.status).toBe(200)
+
+  const books = (await (await call('user-b', '/api/notebooks')).json()) as {
+    notebooks: { id: string; name: string }[]
+    summaries: Record<string, { cardsDue: number }>
+  }
+  const landed = books.notebooks.find((book) => book.name === 'Biology')
+  expect(landed?.id).toBeTruthy()
+  expect(landed?.id).not.toBe(made.notebook.id)
+  // Both cards are waiting in the queue, so the picker counts them.
+  expect(books.summaries[landed!.id]?.cardsDue).toBe(2)
+})
+
 test('importing the same file twice adds nothing the second time', async () => {
   const source = harness()
   const sourceData = await source.data()

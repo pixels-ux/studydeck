@@ -1907,6 +1907,46 @@ export function createApp(
       sessionRows.results.map((row) => `${row.date}::${row.entry_id}`),
     )
 
+    /*
+     * Ids are primary keys for the whole database, not for one workspace, and a
+     * backup carries the ids of the rows it was made from. Reading a file into
+     * another workspace (a guest signing in and bringing their backup along)
+     * would collide with those rows, so a row whose id is held elsewhere gets a
+     * fresh one and every reference to it follows.
+     */
+    const ID_TABLES = [
+      'subjects',
+      'entries',
+      'tasks',
+      'planner_items',
+      'study_notes',
+      'sources',
+      'library_messages',
+      'ai_actions',
+    ] as const
+    const globalIds = new Map<string, Set<string>>()
+    if (!fresh)
+      await Promise.all(
+        ID_TABLES.map(async (table) => {
+          const rows = await db
+            .prepare(`SELECT id FROM ${table}`)
+            .all<{ id: string }>()
+          globalIds.set(table, new Set(rows.results.map((row) => row.id)))
+        }),
+      )
+    const freshId = (table: (typeof ID_TABLES)[number], id: string) => {
+      // A restore replaces every row first, its deletes riding in the same
+      // batch as these inserts, so an id held today is free when the copy lands.
+      if (fresh) return id
+      const used = globalIds.get(table)!
+      if (!used.has(id)) return id
+      const made = crypto.randomUUID()
+      used.add(made)
+      return made
+    }
+    const entryMap = new Map<string, string>()
+    const noteMap = new Map<string, string>()
+
     const added = emptyCounts()
     const skipped = emptyCounts()
     const statements: SqlStatement[] = []
@@ -1921,15 +1961,16 @@ export function createApp(
         skipped.subjects += 1
         continue
       }
-      subjectMap.set(subject.id, subject.id)
-      byName.set(subject.input.name.toLowerCase(), subject.id)
+      const id = freshId('subjects', subject.id)
+      subjectMap.set(subject.id, id)
+      byName.set(subject.input.name.toLowerCase(), id)
       statements.push(
         db
           .prepare(
             'INSERT INTO subjects (id, owner_sub, name, color, teacher, exam_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            subject.id,
+            id,
             owner,
             subject.input.name,
             subject.input.color,
@@ -1954,14 +1995,16 @@ export function createApp(
         skipped.entries += 1
         continue
       }
-      entryIds.add(block.id)
+      const id = freshId('entries', block.id)
+      entryMap.set(block.id, id)
+      entryIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO entries (id, owner_sub, subject_id, title, kind, day, start_min, end_min, room, plan, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            block.id,
+            id,
             owner,
             resolveSubject(block.input.subjectId),
             block.input.title,
@@ -1980,8 +2023,9 @@ export function createApp(
     // The timer's rows only mean something beside their block, so a minute
     // whose block is not here is not brought back.
     for (const session of backup.sessions) {
-      const key = `${session.date}::${session.entryId}`
-      if (!entryIds.has(session.entryId) || sessionKeys.has(key)) {
+      const entryId = entryMap.get(session.entryId) ?? session.entryId
+      const key = `${session.date}::${entryId}`
+      if (!entryIds.has(entryId) || sessionKeys.has(key)) {
         skipped.sessions += 1
         continue
       }
@@ -1994,7 +2038,7 @@ export function createApp(
           .bind(
             owner,
             session.date,
-            session.entryId,
+            entryId,
             resolveSubject(session.subjectId),
             session.plannedMin,
             session.studiedMin,
@@ -2009,14 +2053,15 @@ export function createApp(
         skipped.tasks += 1
         continue
       }
-      taskIds.add(task.id)
+      const id = freshId('tasks', task.id)
+      taskIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO tasks (id, owner_sub, subject_id, title, due_date, priority, done, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            task.id,
+            id,
             owner,
             resolveSubject(task.input.subjectId),
             task.input.title,
@@ -2035,14 +2080,15 @@ export function createApp(
         skipped.planner += 1
         continue
       }
-      plannerIds.add(plan.id)
+      const id = freshId('planner_items', plan.id)
+      plannerIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO planner_items (id, owner_sub, date, title, done, created_at) VALUES (?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            plan.id,
+            id,
             owner,
             plan.input.date,
             plan.input.title,
@@ -2058,14 +2104,16 @@ export function createApp(
         skipped.notes += 1
         continue
       }
-      noteIds.add(note.id)
+      const id = freshId('study_notes', note.id)
+      noteMap.set(note.id, id)
+      noteIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO study_notes (id, owner_sub, subject_id, title, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            note.id,
+            id,
             owner,
             resolveSubject(note.input.subjectId),
             note.input.title,
@@ -2077,7 +2125,7 @@ export function createApp(
       added.notes += 1
       // A deck that arrives with the file brings its cards with it, so the
       // picker counts them as soon as the import finishes.
-      statements.push(...cardEntryStatements(db, owner, note.id, note.input.body))
+      statements.push(...cardEntryStatements(db, owner, id, note.input.body))
     }
 
     for (const action of backup.actions) {
@@ -2085,14 +2133,15 @@ export function createApp(
         skipped.actions += 1
         continue
       }
-      actionIds.add(action.id)
+      const id = freshId('ai_actions', action.id)
+      actionIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO ai_actions (id, owner_sub, name, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            action.id,
+            id,
             owner,
             action.input.name,
             action.input.prompt,
@@ -2108,14 +2157,15 @@ export function createApp(
         skipped.sources += 1
         continue
       }
-      sourceIds.add(source.id)
+      const id = freshId('sources', source.id)
+      sourceIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO sources (id, owner_sub, subject_id, kind, chapter, title, origin, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            source.id,
+            id,
             owner,
             resolveSubject(source.input.subjectId),
             source.input.kind,
@@ -2135,14 +2185,15 @@ export function createApp(
         skipped.library += 1
         continue
       }
-      messageIds.add(message.id)
+      const id = freshId('library_messages', message.id)
+      messageIds.add(id)
       statements.push(
         db
           .prepare(
             'INSERT INTO library_messages (id, owner_sub, subject_id, role, body, citations, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
           )
           .bind(
-            message.id,
+            id,
             owner,
             resolveSubject(message.subjectId),
             message.role,
@@ -2198,8 +2249,9 @@ export function createApp(
     }
 
     for (const review of backup.reviews) {
-      const cardId = `${review.noteId}::${review.cardKey}`
-      if (!noteIds.has(review.noteId) || reviewKeys.has(cardId)) {
+      const noteId = noteMap.get(review.noteId) ?? review.noteId
+      const cardId = `${noteId}::${review.cardKey}`
+      if (!noteIds.has(noteId) || reviewKeys.has(cardId)) {
         skipped.reviews += 1
         continue
       }
@@ -2211,7 +2263,7 @@ export function createApp(
           )
           .bind(
             owner,
-            review.noteId,
+            noteId,
             review.cardKey,
             review.dueDate,
             review.intervalDays,
@@ -2225,8 +2277,9 @@ export function createApp(
     }
 
     for (const entry of backup.reviewLog) {
-      const logId = `${entry.noteId}::${entry.cardKey}::${entry.reviewedAt}`
-      if (!noteIds.has(entry.noteId) || logKeys.has(logId)) {
+      const noteId = noteMap.get(entry.noteId) ?? entry.noteId
+      const logId = `${noteId}::${entry.cardKey}::${entry.reviewedAt}`
+      if (!noteIds.has(noteId) || logKeys.has(logId)) {
         skipped.reviewLog += 1
         continue
       }
@@ -2238,7 +2291,7 @@ export function createApp(
           )
           .bind(
             owner,
-            entry.noteId,
+            noteId,
             entry.cardKey,
             entry.result,
             entry.day,
@@ -2298,26 +2351,36 @@ export function createApp(
     const added = emptyCounts()
     const skipped = emptyCounts()
     const statements: SqlStatement[] = []
-    const createdIds = new Set<string>()
+    // A notebook id is unique across the whole database, and a backup carries
+    // the ids of the notebooks it came from. Those notebooks still hold their
+    // ids, so a file read into a second workspace (a guest signing in and
+    // bringing their backup along, say) needs a new id for the copy, and the
+    // rows of that notebook must follow it.
+    const createdIds = new Map<string, string>()
     for (const entry of plan) {
-      if (entry.create && !createdIds.has(entry.notebook.id)) {
-        createdIds.add(entry.notebook.id)
-        statements.push(
-          db
-            .prepare(
-              'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
-            )
-            .bind(
-              entry.notebook.id,
-              c.get('baseOwner'),
-              entry.notebook.name,
-              entry.notebook.createdAt,
-            ),
-        )
+      let notebookId = entry.notebook.id
+      if (entry.create) {
+        const already = createdIds.get(entry.notebook.id)
+        notebookId = already ?? crypto.randomUUID()
+        if (!already) {
+          createdIds.set(entry.notebook.id, notebookId)
+          statements.push(
+            db
+              .prepare(
+                'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
+              )
+              .bind(
+                notebookId,
+                c.get('baseOwner'),
+                entry.notebook.name,
+                entry.notebook.createdAt,
+              ),
+          )
+        }
       }
       const merged = await planMerge(
         entry.backup,
-        scopedOwner(entry.notebook.id, c.get('baseOwner')),
+        scopedOwner(notebookId, c.get('baseOwner')),
       )
       statements.push(...merged.statements)
       for (const key of Object.keys(added) as (keyof ImportCounts)[]) {

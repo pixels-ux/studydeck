@@ -94,6 +94,39 @@ test('only the newest copies stay', async () => {
   expect(titles.at(-1)).toBe(`copy-${BACKUP_KEEP + 2}`)
 })
 
+test('copies written in the same millisecond keep the newest', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'studydeck-backups-'))
+  const path = join(folder, 'studydeck.db')
+  // A clock that does not move: every copy lands in the same millisecond, so
+  // only the sequence number in its name keeps the order.
+  const now = () => 1_700_000_000_000
+
+  for (let index = 0; index < BACKUP_KEEP + 3; index += 1)
+    await writeBackup(
+      path,
+      async () =>
+        JSON.stringify({
+          app: 'Studydeck',
+          notebooks: [{ notes: [{ title: `copy-${index}`, body: 'x' }] }],
+        }),
+      BACKUP_KEEP,
+      now,
+    )
+
+  const files = backupFiles(path)
+  expect(files).toHaveLength(BACKUP_KEEP)
+  const titles = files.map(
+    (name) =>
+      JSON.parse(readFileSync(join(backupFolder(path), name), 'utf8'))
+        .notebooks[0].notes[0].title,
+  )
+  // A number a prune freed is never handed out again: reusing it would sort
+  // the newest copy first, and the next prune would drop it instead of the
+  // oldest one.
+  expect(titles[0]).toBe('copy-3')
+  expect(titles.at(-1)).toBe(`copy-${BACKUP_KEEP + 2}`)
+})
+
 test('a copy runs before a delete, and now and then while editing', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'studydeck-backups-'))
   const path = join(folder, 'studydeck.db')

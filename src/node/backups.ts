@@ -149,18 +149,25 @@ function writeCopy(
   body: string,
   keep: number,
   protect?: string,
+  now = Date.now,
 ): string {
   const folder = backupFolder(databasePath)
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   // A fixed-width sequence keeps two copies from the same millisecond in the
-  // order they were written, so the oldest is always the one dropped.
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  let file = join(folder, `studydeck-${stamp}-001.json`)
-  for (let sequence = 2; existsSync(file); sequence += 1)
-    file = join(
-      folder,
-      `studydeck-${stamp}-${String(sequence).padStart(3, '0')}.json`,
-    )
+  // order they were written, so the oldest is always the one dropped. The next
+  // number is past every copy already stamped with it: a number a prune freed
+  // is never handed out again, because it would sort before the copies it
+  // outlived and the next prune would drop the newest copy instead of the
+  // oldest.
+  const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-')
+  const prefix = `studydeck-${stamp}-`
+  let next = 1
+  for (const name of backupFiles(databasePath)) {
+    if (!name.startsWith(prefix)) continue
+    const held = Number(name.slice(prefix.length, -'.json'.length))
+    if (Number.isInteger(held)) next = Math.max(next, held + 1)
+  }
+  const file = join(folder, `${prefix}${String(next).padStart(3, '0')}.json`)
 
   // A copy is only a copy once it is whole: write beside it, then rename.
   writeFileSync(`${file}.part`, body, { mode: 0o600 })
@@ -179,10 +186,11 @@ export async function writeBackup(
   databasePath: string,
   read: BackupReader,
   keep = BACKUP_KEEP,
+  now = Date.now,
 ): Promise<string | null> {
   const body = await read()
   if (!body || !worthKeeping(body)) return null
-  return writeCopy(databasePath, body, keep)
+  return writeCopy(databasePath, body, keep, undefined, now)
 }
 
 /**
@@ -289,7 +297,7 @@ export function automaticBackups(
       // A workspace the app could not hand over is not an empty one.
       if (body === null) return 'failed'
       if (!worthKeeping(body)) return 'empty'
-      writeCopy(databasePath, body, keep, protect)
+      writeCopy(databasePath, body, keep, protect, now)
       last = now()
       return 'written'
     } catch (error) {

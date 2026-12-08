@@ -10,7 +10,22 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { BackupEntry } from '../shared/types.ts'
-import type { BackupStore } from '../server/app.ts'
+import {
+  BACKUP_INTERVAL_MS,
+  BACKUP_KEEP,
+  BackupFailed,
+  backupAction,
+  backupRefusal,
+  describeBackup,
+  isWrite,
+  restoreName,
+  worthKeeping,
+  type BackupStore,
+} from '../server/backups.ts'
+
+// The rules are shared with the hosted store, so a copy means the same thing
+// wherever it is kept.
+export { BACKUP_KEEP, BackupFailed, backupRefusal, worthKeeping }
 
 /**
  * Copies of everything, written beside the data file while the app is used.
@@ -19,71 +34,7 @@ import type { BackupStore } from '../server/app.ts'
  * lists them.
  */
 
-/** How many automatic copies stay on disk; the oldest goes first. */
-export const BACKUP_KEEP = 7
-
-/**
- * Requests that empty a notebook. The copy has to land before the request
- * runs: a wipe is never allowed without something to put back.
- */
-const EMPTIES: { method: string; pattern: RegExp }[] = [
-  { method: 'DELETE', pattern: /^\/api\/workspace$/ },
-  { method: 'DELETE', pattern: /^\/api\/notebooks\/[^/]+$/ },
-  { method: 'POST', pattern: /^\/api\/backups\/[^/]+\/restore$/ },
-]
-
-/** Requests that replace something: they earn a copy, but can go ahead. */
-const REPLACES: { method: string; pattern: RegExp }[] = [
-  { method: 'POST', pattern: /^\/api\/setup$/ },
-  { method: 'POST', pattern: /^\/api\/import$/ },
-  // These two delete the blocks they replace, and the minutes timed on them.
-  { method: 'POST', pattern: /^\/api\/entries\/plan$/ },
-  { method: 'POST', pattern: /^\/api\/entries\/day$/ },
-]
-
-/** A restore is the one request that must not prune the copy it is putting back. */
-const RESTORE = /^\/api\/backups\/([^/]+)\/restore$/
-
-const matches = (list: typeof EMPTIES, method: string, path: string) =>
-  list.some((entry) => entry.method === method && entry.pattern.test(path))
-
-/**
- * The name a restore URL spelled, or undefined when the escape sequence in it is
- * not one a URL could produce: such a name is no copy, and the route answers 404
- * for it rather than the copy before it failing.
- */
-function decodedName(name: string | undefined): string | undefined {
-  if (name === undefined) return undefined
-  try {
-    return decodeURIComponent(name)
-  } catch {
-    return undefined
-  }
-}
-
 const HOUR = 60 * 60 * 1000
-const HALF_HOUR = 30 * 60 * 1000
-
-/**
- * A request that would empty a notebook had no copy of what it is about to
- * lose, so it is refused and nothing is deleted. The server turns this into a
- * 503 with the same words.
- */
-export class BackupFailed extends Error {
-  constructor() {
-    super(
-      'Studydeck could not write a copy of this notebook, so it left it as it is. Check that the backups folder beside the data file can be written, then try again.',
-    )
-    this.name = 'BackupFailed'
-  }
-}
-
-/** Null unless the error is the refusal above, so it is a 503 and not a crash. */
-export function backupRefusal(error: unknown): Response | null {
-  return error instanceof BackupFailed
-    ? Response.json({ error: error.message }, { status: 503 })
-    : null
-}
 
 /** The folder automatic copies live in: next to the database, not inside it. */
 export function backupFolder(databasePath: string): string {
@@ -109,38 +60,6 @@ function newestBackupAt(databasePath: string): number {
   return newest
     ? statSync(join(backupFolder(databasePath), newest)).mtimeMs
     : 0
-}
-
-/**
- * A fresh install has nothing worth keeping, so it never fills the folder with
- * empty copies. Anything a backup can hold counts, including a class setup.
- */
-export function worthKeeping(body: string): boolean {
-  try {
-    const file = JSON.parse(body) as {
-      profile?: unknown
-      notebooks?: Record<string, unknown>[]
-    }
-    if (file.profile) return true
-    return (file.notebooks ?? []).some((part) =>
-      [
-        'subjects',
-        'entries',
-        'tasks',
-        'notes',
-        'actions',
-        'days',
-        'syllabus',
-        'sources',
-        'library',
-        'reviews',
-        'reviewLog',
-        'sessions',
-      ].some((key) => Array.isArray(part[key]) && part[key]!.length > 0),
-    )
-  } catch {
-    return false
-  }
 }
 
 /** Writes one copy of a workspace that is known to hold something. */
@@ -193,37 +112,6 @@ export async function writeBackup(
   return writeCopy(databasePath, body, keep, undefined, now)
 }
 
-/**
- * What the Settings list says about a copy: the notebooks in it, so two copies
- * from the same afternoon can be told apart, and how much is inside them.
- */
-function describe(body: string): { notebooks: string[]; summary: string } {
-  try {
-    const file = JSON.parse(body) as { notebooks?: Record<string, unknown>[] }
-    const books = file.notebooks ?? []
-    const count = (key: string) =>
-      books.reduce(
-        (total, book) =>
-          total + (Array.isArray(book[key]) ? book[key]!.length : 0),
-        0,
-      )
-    const notes = count('notes')
-    const tasks = count('tasks')
-    const parts = [`${books.length} notebook${books.length === 1 ? '' : 's'}`]
-    if (notes) parts.push(`${notes} note${notes === 1 ? '' : 's'}`)
-    if (tasks) parts.push(`${tasks} task${tasks === 1 ? '' : 's'}`)
-    const notebooks = books.map((book) => {
-      const meta = book.notebook as { name?: unknown } | undefined
-      const name = typeof meta?.name === 'string' ? meta.name.trim() : ''
-      // An older copy has no notebook of its own: it went into the open one.
-      return name || 'An unnamed notebook'
-    })
-    return { notebooks, summary: parts.join(' · ') }
-  } catch {
-    return { notebooks: [], summary: 'A copy that could not be read' }
-  }
-}
-
 /** The automatic copies, newest first, with what each one holds. */
 export function listBackups(databasePath: string): BackupEntry[] {
   return backupFiles(databasePath)
@@ -231,7 +119,7 @@ export function listBackups(databasePath: string): BackupEntry[] {
     .map((name) => {
       const file = join(backupFolder(databasePath), name)
       const info = statSync(file)
-      const { notebooks, summary } = describe(readFileSync(file, 'utf8'))
+      const { notebooks, summary } = describeBackup(readFileSync(file, 'utf8'))
       return {
         name,
         writtenAt: info.mtimeMs,
@@ -245,11 +133,13 @@ export function listBackups(databasePath: string): BackupEntry[] {
 /**
  * The copies as the app sees them. The app layer never touches the disk: it
  * lists and reads through this, and a name it did not just list is refused.
+ * One data file belongs to one owner, so the owner is the same on every
+ * request here; the hosted store is the one that scopes copies by it.
  */
 export function fileBackups(databasePath: string): BackupStore {
   return {
-    list: () => listBackups(databasePath),
-    read: (name) => {
+    list: async () => listBackups(databasePath),
+    read: async (_owner, name) => {
       if (!backupFiles(databasePath).includes(name)) return null
       try {
         return readFileSync(join(backupFolder(databasePath), name), 'utf8')
@@ -270,8 +160,6 @@ export type AutomaticBackups = {
   /** Resolves once every queued copy has been written. */
   flush(): Promise<void>
 }
-
-const isWrite = (method: string) => method !== 'GET' && method !== 'HEAD'
 
 type CopyResult = 'written' | 'empty' | 'failed'
 
@@ -322,18 +210,17 @@ export function automaticBackups(
     },
     async before(method, path) {
       if (!isWrite(method)) return
-      const empties = matches(EMPTIES, method, path)
-      if (!empties && !matches(REPLACES, method, path)) return
-      const protect = decodedName(RESTORE.exec(path)?.[1])
+      const action = backupAction(method, path)
+      if (!action) return
       // This request may wipe what is there, so wait for the copy to land.
-      const result = await queued(protect)
-      if (!empties || result !== 'failed') return
+      const result = await queued(restoreName(path))
+      if (action !== 'empties' || result !== 'failed') return
       // Refuse the wipe rather than delete what could not be copied.
       throw new BackupFailed()
     },
     after(method, path, ok) {
       if (!ok || !isWrite(method) || pending > 0) return
-      if (last && now() - last < HALF_HOUR) return
+      if (last && now() - last < BACKUP_INTERVAL_MS) return
       void queued()
     },
     flush: () => tail.then(() => undefined),

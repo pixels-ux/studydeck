@@ -127,4 +127,48 @@ describe('the worker /guest route', () => {
     )
     expect(response.status).toBe(405)
   })
+
+  test('keeps automatic copies of a guest workspace in the database', async () => {
+    const env = environment()
+    const started = await worker.fetch(new Request(`${ORIGIN}/guest`), env, {})
+    const cookie = cookieOf(started)
+
+    const made = await worker.fetch(
+      new Request(`${ORIGIN}/api/notes`, {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: 'Light',
+          body: 'Light is both a wave and a particle.',
+        }),
+      }),
+      env,
+      {},
+    )
+    expect(made.status).toBe(201)
+
+    const listed = (await (
+      await worker.fetch(
+        new Request(`${ORIGIN}/api/backups`, { headers: { cookie } }),
+        env,
+        {},
+      )
+    ).json()) as { backups: { name: string; summary: string }[] }
+    expect(listed.backups).toHaveLength(1)
+    expect(listed.backups[0]!.summary).toBe('1 notebook · 1 note')
+
+    const restored = await worker.fetch(
+      new Request(
+        `${ORIGIN}/api/backups/${encodeURIComponent(listed.backups[0]!.name)}/restore`,
+        { method: 'POST', headers: { cookie, origin: ORIGIN } },
+      ),
+      env,
+      {},
+    )
+    expect(restored.status).toBe(200)
+  })
 })

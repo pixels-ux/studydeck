@@ -15,7 +15,6 @@ import { localToday } from '../shared/today.ts'
 import { addDays, REVIEW_RESULTS } from '../shared/review.ts'
 import type {
   AiActionInput,
-  BackupEntry,
   Citation,
   DayCovered,
   DayHomework,
@@ -50,6 +49,11 @@ import {
   type NoteSource,
 } from './ai.ts'
 import { clearAiKey, effectiveProvider, readAiKey, saveAiKey } from './aiSettings.ts'
+import {
+  backupRefusal,
+  type BackupPolicy,
+  type BackupStore,
+} from './backups.ts'
 import type { Env } from './env'
 import { documentKind, extractDocument } from './extract.ts'
 import { calendarFileName, timetableFile } from './ics.ts'
@@ -1079,19 +1083,22 @@ function parseNotebookData(
  * write still has to come from this origin so a stray web page in the same
  * browser cannot change the timetable behind their back.
  */
-/** The automatic copies, as the node layer can list and read them. */
-export type BackupStore = {
-  /** Every copy on this computer, newest first. */
-  list(): BackupEntry[]
-  /** One copy by the name `list` gave it; null when it is gone. */
-  read(name: string): string | null
-}
+/**
+ * The automatic copies, as the app sees them. A copy belongs to a base owner —
+ * the account or the guest workspace — so one app instance can serve every
+ * visitor a worker isolate answers.
+ */
 
 export function createApp(
   db: SqlDatabase,
   env: Env = {},
   options: {
     backups?: BackupStore
+    /**
+     * The rolling policy that writes the copies. The local server drives its own
+     * over the backups folder; the hosted worker passes the database one.
+     */
+    automaticBackups?: BackupPolicy
     hostAllowlist?: ReadonlySet<string>
     baseOwner?: string
     getUser?: (
@@ -1294,7 +1301,33 @@ export function createApp(
     const notebook = await resolveNotebook(baseOwner, c.req.header('x-notebook'))
     c.set('notebook', notebook)
     c.set('owner', `${baseOwner}:${notebook.id}`)
+
+    // Automatic copies: one before a request that can empty a notebook, and one
+    // now and then while the workspace is edited. Each is the same file Download
+    // a backup writes, read back through the export below.
+    const policy = options.automaticBackups
+    if (!policy) {
+      await next()
+      return
+    }
+    const method = c.req.method
+    const path = c.req.path
+    const read = () => exportBody(baseOwner)
+    try {
+      await policy.before(method, path, baseOwner, read)
+    } catch (error) {
+      // A wipe is refused when the copy it needs could not be written.
+      const refusal = backupRefusal(error)
+      if (refusal) return refusal
+      throw error
+    }
     await next()
+    try {
+      await policy.after(method, path, c.res.status < 400, baseOwner, read)
+    } catch (error) {
+      // A copy that cannot be written must not fail the write that worked.
+      console.error('Could not write an automatic backup.', error)
+    }
   })
   const smallBody = bodyLimit({
     maxSize: 256 * 1024,
@@ -1654,18 +1687,24 @@ export function createApp(
           .bind(baseOwner, guest),
       )
     await db.batch(statements)
+    // The copies this browser's guest workspace built are the safety net for
+    // the work that just moved, so they move with it.
+    await options.backups?.move?.(guest, baseOwner)
     return c.json({ moved: books.results.length })
   })
 
-  /** Every notebook the student owns, in one file they can keep. */
-  app.get('/api/export', async (c) => {
-    const profile = await readProfile(db, c.get('baseOwner'))
-    const books = await notebooks(c.get('baseOwner'))
-    const today = localToday()
+  /**
+   * Every notebook one owner has, in the exact file Download a backup writes
+   * and Import a backup reads. Automatic copies are made from this, so a copy
+   * can never drift from the export a student could download themselves.
+   */
+  async function exportBody(baseOwner: string): Promise<string> {
+    const profile = await readProfile(db, baseOwner)
+    const books = await notebooks(baseOwner)
     const parts = []
     for (const notebook of books) {
-      const owner = scopedOwner(notebook.id, c.get('baseOwner'))
-      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks'))
+      const owner = scopedOwner(notebook.id, baseOwner)
+      const data = await workspace(db, env, owner, notebook, baseOwner, false, 0)
       const days = await db
         .prepare(
           `SELECT ${dayLogColumns} FROM day_logs WHERE owner_sub = ? ORDER BY date ASC`,
@@ -1763,32 +1802,37 @@ export function createApp(
         })),
       })
     }
-    return c.body(
-      JSON.stringify(
-        {
-          app: 'Studydeck',
-          version: BACKUP_VERSION,
-          exportedAt: new Date().toISOString(),
-          profile,
-          notebooks: parts,
-        },
-        null,
-        2,
-      ),
-      200,
+    return JSON.stringify(
       {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Content-Disposition': `attachment; filename="studydeck-${today}.json"`,
+        app: 'Studydeck',
+        version: BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        profile,
+        notebooks: parts,
       },
+      null,
+      2,
     )
+  }
+
+  /** The same file as a download, named for the day it was written. */
+  app.get('/api/export', async (c) => {
+    const today = localToday()
+    return c.body(await exportBody(c.get('baseOwner')), 200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="studydeck-${today}.json"`,
+    })
   })
 
   /**
-   * The automatic copies Settings lists. They live beside the data file, so a
-   * run without a data file has none.
+   * The automatic copies Settings lists, for this account or guest workspace.
+   * A run with no store (a memory database, or a deployment that has not wired
+   * one) simply has none.
    */
-  app.get('/api/backups', (c) =>
-    c.json({ backups: options.backups?.list() ?? [] }),
+  app.get('/api/backups', async (c) =>
+    c.json({
+      backups: (await options.backups?.list(c.get('baseOwner'))) ?? [],
+    }),
   )
 
   /**
@@ -1802,12 +1846,12 @@ export function createApp(
     const store = options.backups
     if (!store)
       return c.json({ error: 'Automatic copies are not available here.' }, 404)
-    const stored = store.read(c.req.param('name'))
+    const stored = await store.read(c.get('baseOwner'), c.req.param('name'))
     if (stored === null)
       return c.json(
         {
           error:
-            'That copy is no longer in the backups folder. Reload Settings to see the copies that are.',
+            'That copy is no longer kept. Reload Settings to see the copies that are.',
         },
         404,
       )
@@ -1828,9 +1872,19 @@ export function createApp(
       )
 
     const open = c.get('notebook')
+    // Only this owner's rows: a restore replaces one account's workspace, and
+    // every other account behind the same worker keeps its own. The notebook
+    // ids are read before the notebooks themselves go, in the same batch.
+    const baseOwner = c.get('baseOwner')
     const statements: SqlStatement[] = [
-      ...NOTEBOOK_TABLES.map((table) => db.prepare(`DELETE FROM ${table}`)),
-      db.prepare('DELETE FROM notebooks'),
+      ...NOTEBOOK_TABLES.map((table) =>
+        db
+          .prepare(
+            `DELETE FROM ${table} WHERE owner_sub IN (SELECT ? || ':' || id FROM notebooks WHERE owner_sub = ?)`,
+          )
+          .bind(baseOwner, baseOwner),
+      ),
+      db.prepare('DELETE FROM notebooks WHERE owner_sub = ?').bind(baseOwner),
     ]
     const added = emptyCounts()
     const created = new Set<string>()
@@ -2588,6 +2642,9 @@ export function createApp(
       db.prepare('DELETE FROM ai_keys WHERE owner_sub = ?').bind(baseOwner),
       db.prepare('DELETE FROM ai_usage WHERE owner_sub = ?').bind(baseOwner),
     ])
+    // A dropped workspace takes its automatic copies with it: nothing is left
+    // behind for a cookie that will never come back.
+    await options.backups?.clear?.(baseOwner)
     return c.json({ ok: true })
   })
 

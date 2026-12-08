@@ -225,28 +225,35 @@ export default function Settings({
         </div>
         <p className="muted">
           Every notebook, note, timetable, task and library chat lives in one
-          SQLite file on this server. Keep a copy as a JSON file whenever you
-          like, or open class setup to import a backup, change your timetable or
-          empty a notebook.
+          SQLite database on this server. Keep a copy as a JSON file whenever
+          you like, or open class setup to import a backup, change your
+          timetable or empty a notebook.
         </p>
         <p className="fineprint">
-          Studydeck also writes a rolling copy on its own — before anything can
-          be emptied, and now and then while you work — into a{' '}
-          <code>backups</code> folder beside the data file, keeping the newest
-          seven. If that copy cannot be written, the delete stops instead of
-          going ahead. Put any of them back below.
+          Studydeck also keeps a rolling copy on its own — before anything can
+          be emptied, and now and then while you work —{' '}
+          {data.account.hosted ? (
+            <>in this site&rsquo;s database, keeping the newest seven.</>
+          ) : (
+            <>
+              in a <code>backups</code> folder beside the data file, keeping the
+              newest seven.
+            </>
+          )}{' '}
+          If that copy cannot be written, the delete stops instead of going
+          ahead. Put any of them back below.
         </p>
         <div className="backup-list">
           <div className="backup-head">
             <h4>Automatic backups</h4>
             <span className="count">
-              {copies === null ? 'Reading the folder' : `${copies.length} kept`}
+              {copies === null ? 'Reading them' : `${copies.length} kept`}
             </span>
           </div>
           {copies === null ? null : copies.length === 0 ? (
             <p className="muted">
-              No copies yet. One is written when Studydeck starts, and again
-              before anything can be emptied.
+              No copies yet. One is written as you work, and again before
+              anything can be emptied.
             </p>
           ) : (
             <ul className="backup-rows">

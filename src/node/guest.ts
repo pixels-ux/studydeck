@@ -131,6 +131,12 @@ export async function purgeGuestWorkspaces(
         .prepare('DELETE FROM notebooks WHERE id = ? AND owner_sub = ?')
         .bind(book.id, book.owner_sub),
     )
+    // A purged workspace takes its automatic copies with it, so an abandoned
+    // guest cannot leave seven snapshots behind on every visit.
+    for (const table of ['backup_copies', 'backup_parts'])
+      statements.push(
+        db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(book.owner_sub),
+      )
   }
   await db.batch(statements)
   return gone.length

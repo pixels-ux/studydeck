@@ -83,7 +83,8 @@ offers **Keep N guest notebooks**. Pressing it moves those notebooks — ids,
 cards, timetable, notes and the class setup, unless the account already has one
 — onto the account in a single transaction (`POST /api/account/claim`). Only
 this browser's guest workspace moves; the account's own notebooks are not
-touched, and pressing it again moves nothing.
+touched, and pressing it again moves nothing. Its automatic copies move with
+it, so the safety net for that work comes along too.
 
 Guest workspaces are capped at 200, counted from the guest notebooks in the
 database; set `MAX_GUEST_WORKSPACES` to change the cap. Once it is reached,
@@ -198,14 +199,21 @@ syllabus ticks and its library conversation.
 Studydeck also keeps copies of its own. Before anything can be emptied — a
 notebook deleted, a backup imported, class setup run again, a revision plan or
 an evening replaced — and every half hour or so while you edit, it writes the
-same JSON as **Download a backup** into a `backups/` folder beside the data
-file, and keeps the newest seven. They never
-hold an API key. **Settings → Your data** lists them newest first, naming the
+same JSON as **Download a backup**, keeping the newest seven. They never hold
+an API key.
+
+Where they live depends on how Studydeck is running. A local run writes them
+into a `backups/` folder beside the data file. The hosted app has no folder
+beside a Worker, so it keeps them in the site's own database instead — one
+rolling set of seven for every signed-in account and every guest workspace.
+Either way **Settings → Your data** lists them newest first, naming the
 notebooks each copy holds and how much is in them, so two copies from the same
 afternoon can be told apart; **Restore** puts one back in a single step,
 replacing the notebooks with what the copy had at that moment, and files the
-workspace as it was as a new copy first. If the copy before a delete cannot be written,
-Studydeck refuses the delete and says so rather than emptying the notebook.
+workspace as it was as a new copy first. If the copy before a delete cannot be
+written, Studydeck refuses the delete and says so rather than emptying the
+notebook. On the hosted app a guest workspace that is deleted takes its copies
+with it, and one that is kept on sign-in brings them to the account.
 
 The in-app **Download a backup** button in Class setup writes the same content as
 JSON — every notebook, day check-ins, the minutes the session timer ran and the

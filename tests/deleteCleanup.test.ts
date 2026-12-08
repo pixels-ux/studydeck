@@ -563,8 +563,9 @@ async function restoreScan(version: number) {
   const db = openDatabase(':memory:')
   const app = createApp(db, {}, {
     backups: {
-      list: () => [],
-      read: (name: string) => (name === 'copy.json' ? copy : null),
+      list: async () => [],
+      read: async (_owner: string, name: string) =>
+        name === 'copy.json' ? copy : null,
     },
   })
   const data = (await (await call(app, '/api/data')).json()) as {
@@ -640,8 +641,9 @@ test('restoring a version 1 copy leaves nothing of the open book or the one besi
   const db = openDatabase(':memory:')
   const app = createApp(db, {}, {
     backups: {
-      list: () => [],
-      read: (name: string) => (name === 'copy.json' ? copy : null),
+      list: async () => [],
+      read: async (_owner: string, name: string) =>
+        name === 'copy.json' ? copy : null,
     },
   })
   const open = (

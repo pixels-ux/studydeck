@@ -231,6 +231,30 @@ const schema = [
     study_hours REAL NOT NULL,
     setup_at INTEGER NOT NULL
   )`,
+  // Automatic copies of a whole workspace, for the hosted app where there is no
+  // folder beside a data file to write them into. A copy can be several
+  // megabytes, so its body is split into parts; the index row is written last,
+  // so a copy is only listed once it is whole. Both belong to the base owner
+  // (the account or guest), not to one notebook.
+  `CREATE TABLE IF NOT EXISTS backup_copies (
+    owner_sub TEXT NOT NULL,
+    name TEXT NOT NULL,
+    written_at INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    part_count INTEGER NOT NULL,
+    notebooks TEXT NOT NULL DEFAULT '[]',
+    summary TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (owner_sub, name)
+  )`,
+  `CREATE INDEX IF NOT EXISTS backup_copies_owner ON backup_copies(owner_sub, written_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS backup_parts (
+    owner_sub TEXT NOT NULL,
+    name TEXT NOT NULL,
+    part INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    written_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_sub, name, part)
+  )`,
 ]
 
 /** The app trusts this computer; a notebook is a second book, not an account. */
@@ -268,7 +292,14 @@ export const NOTEBOOK_UNDO_MS = 10 * 60_000
  * carrying `owner_sub` is in one of these two lists; a test holds the schema to
  * it, so a new per-notebook table cannot quietly escape the notebook delete.
  */
-export const OWNER_ONLY_TABLES = ['ai_keys', 'ai_usage', 'notebooks', 'profiles']
+export const OWNER_ONLY_TABLES = [
+  'ai_keys',
+  'ai_usage',
+  'backup_copies',
+  'backup_parts',
+  'notebooks',
+  'profiles',
+]
 
 /**
  * An earlier copy of Studydeck has rows but no notebook, so the first run after

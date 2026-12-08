@@ -264,9 +264,14 @@ test('Settings lists each copy with what it holds', async () => {
   expect(copies[0]!.writtenAt).toBeGreaterThan(0)
 
   // The app may read a copy it just listed, and nothing outside the folder.
-  expect(fileBackups(path).read(copies[0]!.name)).toContain('Light')
-  expect(fileBackups(path).read('../studydeck.db')).toBeNull()
-  expect(fileBackups(path).read('studydeck-missing-001.json')).toBeNull()
+  // One data file has one owner, so the name and the folder are what matter.
+  expect(await fileBackups(path).read('local', copies[0]!.name)).toContain(
+    'Light',
+  )
+  expect(await fileBackups(path).read('local', '../studydeck.db')).toBeNull()
+  expect(
+    await fileBackups(path).read('local', 'studydeck-missing-001.json'),
+  ).toBeNull()
 })
 
 test('a copy puts the whole workspace back as it was', async () => {

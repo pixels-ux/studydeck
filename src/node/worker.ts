@@ -1,4 +1,5 @@
 import { createApp } from '../server/app.ts'
+import { dbBackups } from '../server/dbBackups.ts'
 import { ensureSchema } from '../server/db.ts'
 import { type Env } from '../server/env'
 import type { SqlDatabase } from '../server/sql'
@@ -33,6 +34,9 @@ interface Worker {
 /** The app and its auth, wired to one database. */
 function build(env: WorkerEnv): Worker {
   const db = env.DB as SqlDatabase
+  // A Worker has no folder beside a data file, so its automatic copies live in
+  // the same database as the workspace: newest seven, per account or guest.
+  const backups = dbBackups(db)
   const auth = createFreebuffAuth({
     clientId: env.FREEBUFF_CLIENT_ID,
     issuer: env.FREEBUFF_ISSUER,
@@ -54,6 +58,8 @@ function build(env: WorkerEnv): Worker {
     OLLAMA_BASE_URL: env.OLLAMA_BASE_URL,
     OLLAMA_MODEL: env.OLLAMA_MODEL,
   } as any, {
+    backups: backups.store,
+    automaticBackups: backups.policy,
     getUser: async (request: Request) =>
       pickViewer(await auth.getUser(request), request),
     // Read even when signed in: the guest cookie survives sign-in, and that is

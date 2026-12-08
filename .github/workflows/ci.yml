@@ -21,3 +21,7 @@ jobs:
         run: bun test
       - name: Build
         run: bun run build
+      # The deployable artifact, bundled the way Sites receives it. A dry run,
+      # so CI needs no Cloudflare credentials.
+      - name: Worker bundle
+        run: ./deploy-worker.sh

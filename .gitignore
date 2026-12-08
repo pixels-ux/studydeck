@@ -12,3 +12,8 @@ artifacts/
 
 # The dev server's own output
 dev-server.log
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.swp

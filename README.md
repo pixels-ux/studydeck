@@ -65,7 +65,9 @@ local `wrangler dev`:
 
 To redeploy after a change, run `./deploy-worker.sh` and then deploy the
 manifest in `sites-deploy.json` (entrypoint `worker.js`, modules from
-`dist/deploy`, assets from `dist/client`) to the site's preview environment.
+`dist/deploy`, assets from `dist/client`) to the site's preview environment,
+and to production once it has been tried there. Both environments upload the
+same manifest; production is the address students open.
 `FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER` and `APP_ORIGIN` are public and the
 host injects them; there is no client secret. Upload nothing from
 `dist/worker` — that file is not bundled.
@@ -74,6 +76,14 @@ A visitor who would rather not sign in can choose **Continue without an
 account**: `/guest` puts a random id in a `studydeck_guest` cookie, and the
 worker treats it as an owner named `guest-<id>`. Their notebooks stay on the
 server, tied to that browser, and signing in later switches to the account.
+
+That switch never strands the guest work. A signed-in browser still sends its
+guest cookie, so the workspace can count the notebooks left in it and Settings
+offers **Keep N guest notebooks**. Pressing it moves those notebooks — ids,
+cards, timetable, notes and the class setup, unless the account already has one
+— onto the account in a single transaction (`POST /api/account/claim`). Only
+this browser's guest workspace moves; the account's own notebooks are not
+touched, and pressing it again moves nothing.
 
 Guest workspaces are capped at 200, counted from the guest notebooks in the
 database; set `MAX_GUEST_WORKSPACES` to change the cap. Once it is reached,
@@ -479,7 +489,7 @@ saved in the app wins over these.
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Point at a local Ollama. No key needed. |
 | `AI_BASE_URL`, `AI_MODEL` | Any OpenAI-compatible endpoint, and the model name. |
 | `DATABASE_PATH` | Where the data file lives, default `data/studydeck.db`. |
-| `PORT`, `HOST` | Default `3000` and `0.0.0.0`. |
+| `PORT`, `HOST` | Default `3000` and `127.0.0.1`. |
 
 With no `AI_PROVIDER`, the first key that is set wins in the order OpenRouter,
 Groq, Gemini, DeepSeek, Mistral, Together, Freebuff. Bun reads `.env` by itself;
@@ -496,7 +506,9 @@ for the built server use `node --env-file=.env dist/server/server.js`. Copy
 - SQL through a small surface, `prepare` / `bind` / `first` / `all` / `run` /
   `batch` (`src/server/sql.ts`), implemented over `node:sqlite` on a local file
   (`src/node/sqlite.ts`).
-- No third-party services, no telemetry, no accounts.
+- No third-party services and no telemetry. The local run has no accounts at
+  all; the hosted worker adds Freebuff sign-in and the optional guest
+  workspace.
 
 ## Project layout
 
@@ -513,12 +525,16 @@ tests/         API, planning, calendar and provider tests
 ```sh
 bun test           # API against the real SQLite engine, planning, calendar
 bun run typecheck  # client, server and test projects
+bun run build      # client and local server
+./deploy-worker.sh # client and the hosted worker, bundled and dry-run
 ```
 
 The API tests open an in-memory SQLite database and exercise the routes: setup,
 CRUD, validation, cross-origin writes, export, calendar and the AI key settings.
-They run in CI on every push to `main` and on every pull request
-(`.github/workflows/ci.yml`).
+They run in CI on every push to `main` and on every pull request, together
+with the typecheck, the local build and the worker bundle
+(`.github/workflows/ci.yml`). CI needs no secrets: the worker dry-run only
+bundles.
 
 ## License
 

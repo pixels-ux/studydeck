@@ -4,6 +4,7 @@ import { openDatabase } from '../src/node/sqlite'
 import { ensureSchema, migrate, scopedOwner } from '../src/server/db.ts'
 import { createApp } from '../src/server/app'
 import type { SqlDatabase } from '../src/server/sql'
+import { cardKey } from '../src/shared/revision'
 
 const DATE = '2026-11-20'
 
@@ -289,6 +290,41 @@ test('a backup read into another account brings its cards', async () => {
     made.notebook.id,
   )
   expect(saved.status).toBe(201)
+  const owner = scopedOwner(made.notebook.id, 'guest-a')
+  const copied = (await (
+    await call('guest-a', '/api/data', 'GET', undefined, made.notebook.id)
+  ).json()) as WorkspaceData
+  const noteId = copied.notes[0]!.id
+  const answered = cardKey('What is a cell?')
+  // One block, the minutes that ran against it, and a card answered once.
+  await db
+    .prepare(
+      `INSERT INTO entries (id, owner_sub, subject_id, title, kind, day, start_min, end_min, room, plan, date)
+       VALUES ('block-a', ?, NULL, 'Cell revision', 'study', 1, 600, 645, '', 'regular', '')`,
+    )
+    .bind(owner)
+    .run()
+  await db
+    .prepare(
+      `INSERT INTO study_sessions (owner_sub, date, entry_id, subject_id, planned_min, studied_min, updated_at)
+       VALUES (?, ?, 'block-a', NULL, 45, 25, 120)`,
+    )
+    .bind(owner, DATE)
+    .run()
+  await db
+    .prepare(
+      `INSERT INTO card_reviews (owner_sub, note_id, card_key, due_date, interval_days, ease, lapses, last_result, reviewed_at)
+       VALUES (?, ?, ?, '2026-12-01', 3, 250, 0, 'good', 130)`,
+    )
+    .bind(owner, noteId, answered)
+    .run()
+  await db
+    .prepare(
+      `INSERT INTO review_log (owner_sub, note_id, card_key, result, day, reviewed_at)
+       VALUES (?, ?, ?, 'good', ?, 130)`,
+    )
+    .bind(owner, noteId, answered, DATE)
+    .run()
   const file = (await (
     await call('guest-a', '/api/export')
   ).json()) as ExportFile
@@ -305,6 +341,32 @@ test('a backup read into another account brings its cards', async () => {
   expect(landed?.id).not.toBe(made.notebook.id)
   // Both cards are waiting in the queue, so the picker counts them.
   expect(books.summaries[landed!.id]?.cardsDue).toBe(2)
+
+  const copy = (await (
+    await call('user-b', '/api/data', 'GET', undefined, landed!.id)
+  ).json()) as WorkspaceData
+  const block = copy.entries[0]
+  const note = copy.notes[0]!
+  expect(block?.title).toBe('Cell revision')
+  expect(block?.id).not.toBe('block-a')
+  expect(note.id).not.toBe(noteId)
+  // The minutes keep their block, and both answers keep their deck.
+  expect(copy.sessions).toHaveLength(1)
+  expect(copy.sessions[0]).toMatchObject({
+    entryId: block!.id,
+    studiedMin: 25,
+  })
+  const landedOwner = scopedOwner(landed!.id, 'user-b')
+  const reviewed = await db
+    .prepare('SELECT note_id FROM card_reviews WHERE owner_sub = ?')
+    .bind(landedOwner)
+    .all<{ note_id: string }>()
+  const logged = await db
+    .prepare('SELECT note_id FROM review_log WHERE owner_sub = ?')
+    .bind(landedOwner)
+    .all<{ note_id: string }>()
+  expect(reviewed.results).toEqual([{ note_id: note.id }])
+  expect(logged.results).toEqual([{ note_id: note.id }])
 })
 
 test('importing the same file twice adds nothing the second time', async () => {

@@ -521,6 +521,8 @@ const MAX_IMPORT_BYTES = 32 * 1024 * 1024
 const EXTRACT_PATH = '/api/library/extract'
 const MAX_EXTRACT_BYTES = 25 * 1024 * 1024
 const MAX_IMPORT_STATEMENTS = 5_000
+/** How many ids one lookup binds; D1 takes 100 bound values in a statement. */
+const ID_LOOKUP_CHUNK = 90
 const BACKUP_VERSION = 7
 /** How many missed cards one practice session hands out. */
 const PRACTICE_LIMIT = 20
@@ -1924,14 +1926,37 @@ export function createApp(
       'library_messages',
       'ai_actions',
     ] as const
+    // Only the ids the file brings are looked up, a chunk at a time: an import
+    // never reads a whole table to find out which handful of rows are taken.
+    const idsInFile: Record<(typeof ID_TABLES)[number], string[]> = {
+      subjects: backup.subjects.map((row) => row.id),
+      entries: backup.entries.map((row) => row.id),
+      tasks: backup.tasks.map((row) => row.id),
+      planner_items: backup.planner.map((row) => row.id),
+      study_notes: backup.notes.map((row) => row.id),
+      sources: backup.sources.map((row) => row.id),
+      library_messages: backup.library.map((row) => row.id),
+      ai_actions: backup.actions.map((row) => row.id),
+    }
     const globalIds = new Map<string, Set<string>>()
     if (!fresh)
       await Promise.all(
         ID_TABLES.map(async (table) => {
-          const rows = await db
-            .prepare(`SELECT id FROM ${table}`)
-            .all<{ id: string }>()
-          globalIds.set(table, new Set(rows.results.map((row) => row.id)))
+          const ids = [...new Set(idsInFile[table])]
+          const held = new Set<string>()
+          for (let at = 0; at < ids.length; at += ID_LOOKUP_CHUNK) {
+            const chunk = ids.slice(at, at + ID_LOOKUP_CHUNK)
+            const rows = await db
+              .prepare(
+                `SELECT id FROM ${table} WHERE id IN (${chunk
+                  .map(() => '?')
+                  .join(', ')})`,
+              )
+              .bind(...chunk)
+              .all<{ id: string }>()
+            for (const row of rows.results) held.add(row.id)
+          }
+          globalIds.set(table, held)
         }),
       )
     const freshId = (table: (typeof ID_TABLES)[number], id: string) => {

@@ -555,10 +555,10 @@ SMOKE_GUEST_COOKIE='studydeck_guest=…' \
 SMOKE_NOTEBOOK=<notebook id> SMOKE_CARDS=1 bun run smoke
 ```
 
-A fresh guest workspace is created on each run. Pass
-`SMOKE_THROWAWAY_COOKIE` to reuse one instead, which keeps the guest cap from
-filling with empty smoke workspaces. The script exits non-zero on the first
-failed check, so it can gate a deploy.
+The throwaway workspace is reused on every run — its cookie names one fixed
+smoke workspace that is emptied at the end — so repeated checks never fill the
+guest cap with empty workspaces. The script exits non-zero on a failed check,
+so it can gate a deploy.
 
 ## License
 

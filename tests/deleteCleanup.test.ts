@@ -839,6 +839,31 @@ test('forgetting the AI key leaves the key in no column of any table', async () 
   expect(settings.saved).toBeNull()
 })
 
+test('removing a guest workspace leaves its rows in no table', async () => {
+  const db = openDatabase(':memory:')
+  const guest = `guest-${crypto.randomUUID()}`
+  const app = createApp(db, {}, { getUser: () => ({ sub: guest, guest: true }) })
+  const data = (await (await call(app, '/api/data')).json()) as {
+    notebookId: string
+  }
+  await seedEveryTable(db, app, data.notebookId)
+  const scoped = scopedOwner(data.notebookId, guest)
+  expect(await columnsHolding(db, data.notebookId)).not.toEqual([])
+
+  expect((await remove(app, '/api/guest')).status).toBe(200)
+
+  // The notebook, its rows, the class setup and the AI key all belonged to the
+  // guest workspace, so none of them may survive it.
+  expect(await columnsHolding(db, data.notebookId)).toEqual([])
+  expect(await columnsHolding(db, scoped)).toEqual([])
+  expect(await columnsHolding(db, guest)).toEqual([])
+  const left = await db
+    .prepare('SELECT COUNT(*) AS n FROM notebooks WHERE owner_sub = ?')
+    .bind(guest)
+    .first<{ n: number }>()
+  expect(left?.n).toBe(0)
+})
+
 /**
  * The scans above only cover the routes someone remembered to write one for, so
  * the list comes from the app itself: a delete route added later is missing

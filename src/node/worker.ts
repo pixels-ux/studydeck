@@ -8,6 +8,7 @@ import {
   guestWorkspaces,
   newGuest,
   pickViewer,
+  purgeGuestWorkspaces,
 } from './guest.ts'
 import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth'
 
@@ -98,6 +99,10 @@ function setup(env: WorkerEnv) {
         return new Response(null, { status: 303, headers: { Location: '/' } })
       const db = env.DB as SqlDatabase
       await ensureSchema(db)
+      // Empty workspaces left by visitors who came and went would otherwise
+      // count toward the cap forever, because neither owner ever returns to
+      // purge their own.
+      await purgeGuestWorkspaces(db)
       if ((await guestWorkspaces(db)) >= guestLimit(env.MAX_GUEST_WORKSPACES))
         return new Response(null, {
           status: 303,

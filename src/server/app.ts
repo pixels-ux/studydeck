@@ -88,6 +88,7 @@ import {
   mapSubject,
   mapTask,
   NOTEBOOK_TABLES,
+  NOTEBOOK_UNDO_MS,
   readProfile,
   scopedOwner,
   type AiActionRow,
@@ -1109,8 +1110,6 @@ export function createApp(
 
   const app = new Hono<AppContext>()
   app.get('/api/health', (c) => c.json({ ok: true }))
-  /** How long a deleted book is kept, so the undo strip can bring it back. */
-  const NOTEBOOK_UNDO_MS = 10 * 60_000
 
   /**
    * A deleted notebook is kept, whole, for a few minutes. This is where it
@@ -2566,6 +2565,30 @@ export function createApp(
       ),
     )
     return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks')))
+  })
+
+  /**
+   * A guest who is done can drop the whole workspace. Nothing here is tied to
+   * an account, so this removes the notebooks and every row that goes with
+   * them outright, instead of the soft delete the undo strip needs. Only the
+   * caller's own guest workspace is touched.
+   */
+  app.delete('/api/guest', async (c) => {
+    if (!c.get('guest'))
+      return c.json({ error: 'Only a guest workspace can be removed here.' }, 403)
+    const baseOwner = c.get('baseOwner')
+    await db.batch([
+      ...NOTEBOOK_TABLES.map((table) =>
+        db
+          .prepare(`DELETE FROM ${table} WHERE owner_sub LIKE ?`)
+          .bind(`${baseOwner}:%`),
+      ),
+      db.prepare('DELETE FROM notebooks WHERE owner_sub = ?').bind(baseOwner),
+      db.prepare('DELETE FROM profiles WHERE owner_sub = ?').bind(baseOwner),
+      db.prepare('DELETE FROM ai_keys WHERE owner_sub = ?').bind(baseOwner),
+      db.prepare('DELETE FROM ai_usage WHERE owner_sub = ?').bind(baseOwner),
+    ])
+    return c.json({ ok: true })
   })
 
   /**

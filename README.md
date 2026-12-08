@@ -90,6 +90,14 @@ database; set `MAX_GUEST_WORKSPACES` to change the cap. Once it is reached,
 `/guest` sends the visitor back to the sign-in screen instead of adding another
 one, so the database cannot fill with abandoned workspaces.
 
+Before counting, `/guest` removes the guest workspaces that hold nothing — an
+emptied notebook, or a visitor who opened the app and never wrote anything —
+and any notebook deleted past its undo window (`purgeGuestWorkspaces` in
+`src/node/guest.ts`). A return simply starts a fresh default notebook, so
+nothing is lost. A guest can also remove its own workspace outright with
+`DELETE /api/guest`; the smoke check ends that way, so repeated runs leave
+nothing behind.
+
 A local run is unchanged by all of this: with no account in front of it the
 owner is `local`, the data file is the same single SQLite file, and Settings
 offers no sign-out.
@@ -556,8 +564,8 @@ SMOKE_NOTEBOOK=<notebook id> SMOKE_CARDS=1 bun run smoke
 ```
 
 The throwaway workspace is reused on every run — its cookie names one fixed
-smoke workspace that is emptied at the end — so repeated checks never fill the
-guest cap with empty workspaces. The script exits non-zero on a failed check,
+smoke workspace, removed at the end with `DELETE /api/guest` — so repeated
+checks never fill the guest cap. The script exits non-zero on a failed check,
 so it can gate a deploy.
 
 ## License

@@ -6,7 +6,7 @@
  * were counted, and empties it again. It never writes to anyone's notebooks.
  *
  * Repeating it does not add another guest workspace: the cookie names one fixed
- * smoke workspace, emptied at the end of every run, instead of asking `/guest`
+ * smoke workspace, removed at the end of every run, instead of asking `/guest`
  * for a new one each time. The id is public on purpose and holds nothing but
  * the smoke deck between its import and its cleanup.
  *
@@ -178,18 +178,10 @@ async function main(): Promise<void> {
     `cardsDue ${counted ?? 'missing'}, expected ${CARDS}`,
   )
 
-  const cleaned = await call('/api/workspace', {
-    method: 'DELETE',
-    notebook: target,
-  })
-  check(cleaned.ok, 'smoke workspace emptied', `HTTP ${cleaned.status}`)
-
-  const left = (await books())?.summaries?.[target]?.cardsDue
-  check(
-    left === 0,
-    'smoke workspace is clean',
-    `cardsDue ${left ?? 'missing'}, expected 0`,
-  )
+  // Removed outright, not just emptied: otherwise it would sit at the guest
+  // cap as one more empty workspace no one returns to clean up.
+  const removed = await call('/api/guest', { method: 'DELETE' })
+  check(removed.ok, 'smoke workspace removed', `HTTP ${removed.status}`)
 
   report()
 }

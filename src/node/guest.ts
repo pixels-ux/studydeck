@@ -1,4 +1,5 @@
-import type { SqlDatabase } from '../server/sql.ts'
+import { NOTEBOOK_TABLES, NOTEBOOK_UNDO_MS, scopedOwner } from '../server/db.ts'
+import type { SqlDatabase, SqlStatement } from '../server/sql.ts'
 
 /*
  * A visitor who does not sign in still gets a workspace of their own: the
@@ -68,6 +69,71 @@ export async function guestWorkspaces(db: SqlDatabase): Promise<number> {
     )
     .first<{ count: number }>()
   return row?.count ?? 0
+}
+
+/**
+ * Removes guest workspaces that hold nothing: an emptied notebook, or a visitor
+ * who opened the app and never wrote anything. They cost nothing to keep but
+ * they count toward the cap, and no one ever comes back to have their own
+ * delete purge them. A notebook deleted past its undo window goes too, exactly
+ * as that owner's next visit would purge it. A return starts a new default
+ * notebook, so nothing is lost. Accounts are never touched.
+ */
+export async function purgeGuestWorkspaces(
+  db: SqlDatabase,
+  now = Date.now(),
+): Promise<number> {
+  const books = await db
+    .prepare(
+      "SELECT id, owner_sub, deleted_at FROM notebooks WHERE owner_sub LIKE 'guest-%'",
+    )
+    .all<{ id: string; owner_sub: string; deleted_at: number }>()
+  if (books.results.length === 0) return 0
+
+  // Every guest-scoped owner still holding a row anywhere: one query per table,
+  // not per workspace, because this runs when a visitor asks for one.
+  const held = new Set<string>()
+  for (const table of NOTEBOOK_TABLES) {
+    const rows = await db
+      .prepare(
+        `SELECT DISTINCT owner_sub FROM ${table} WHERE owner_sub LIKE 'guest-%'`,
+      )
+      .all<{ owner_sub: string }>()
+    for (const row of rows.results) held.add(row.owner_sub)
+  }
+  // The class setup, a saved key and the day's AI count belong to the owner
+  // rather than a notebook, and mean there is work worth keeping.
+  const kept = new Set<string>()
+  for (const table of ['profiles', 'ai_keys', 'ai_usage']) {
+    const rows = await db
+      .prepare(`SELECT owner_sub FROM ${table} WHERE owner_sub LIKE 'guest-%'`)
+      .all<{ owner_sub: string }>()
+    for (const row of rows.results) kept.add(row.owner_sub)
+  }
+
+  const gone = books.results.filter(
+    (book) =>
+      (book.deleted_at > 0 && book.deleted_at <= now - NOTEBOOK_UNDO_MS) ||
+      (!kept.has(book.owner_sub) &&
+        !held.has(scopedOwner(book.id, book.owner_sub))),
+  )
+  if (gone.length === 0) return 0
+
+  const statements: SqlStatement[] = []
+  for (const book of gone) {
+    const owner = scopedOwner(book.id, book.owner_sub)
+    for (const table of NOTEBOOK_TABLES)
+      statements.push(
+        db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
+      )
+    statements.push(
+      db
+        .prepare('DELETE FROM notebooks WHERE id = ? AND owner_sub = ?')
+        .bind(book.id, book.owner_sub),
+    )
+  }
+  await db.batch(statements)
+  return gone.length
 }
 
 /**

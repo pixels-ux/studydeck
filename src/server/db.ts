@@ -259,6 +259,9 @@ export const NOTEBOOK_TABLES = [
   'study_sessions',
 ]
 
+/** How long a deleted notebook stays recoverable before it is finally removed. */
+export const NOTEBOOK_UNDO_MS = 10 * 60_000
+
 /**
  * The tables that belong to this computer rather than one notebook: the books
  * themselves, the class setup, and the AI key with its daily count. Every table

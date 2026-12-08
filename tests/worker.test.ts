@@ -82,11 +82,40 @@ describe('the worker /guest route', () => {
       )
       .bind('b-guest', 'guest-3f2b1c4d-5e6f-4a7b-8c9d-0123456789ab', 'Book', 0)
       .run()
+    // A note keeps the workspace from looking emptied out.
+    await db
+      .prepare(
+        `INSERT INTO study_notes (id, owner_sub, title, body, created_at, updated_at)
+         VALUES (?, ?, 'Cells', 'Q: A?', 1, 1)`,
+      )
+      .bind(
+        'guest-3f2b1c4d-5e6f-4a7b-8c9d-0123456789ab:b-guest',
+        'guest-3f2b1c4d-5e6f-4a7b-8c9d-0123456789ab:b-guest',
+      )
+      .run()
 
     const response = await worker.fetch(new Request(`${ORIGIN}/guest`), env, {})
     expect(response.status).toBe(303)
     expect(response.headers.get('location')).toBe('/?guest=full')
     expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
+  test('clears an empty guest workspace before counting the cap', async () => {
+    const env = environment({ MAX_GUEST_WORKSPACES: '1' })
+    const db = env.DB as SqlDatabase
+    await ensureSchema(db)
+    // At the cap, but holding nothing: it must not turn a visitor away.
+    await db
+      .prepare(
+        'INSERT INTO notebooks (id, owner_sub, name, created_at) VALUES (?, ?, ?, ?)',
+      )
+      .bind('b-empty', 'guest-3f2b1c4d-5e6f-4a7b-8c9d-0123456789ab', 'Book', 0)
+      .run()
+
+    const response = await worker.fetch(new Request(`${ORIGIN}/guest`), env, {})
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('/')
+    expect(cookieOf(response)).toStartWith('studydeck_guest=')
   })
 
   test('accepts only a GET', async () => {

@@ -114,6 +114,8 @@ type AppContext = {
     baseOwner: string
     /** True when this workspace belongs to a visitor who has not signed in. */
     guest: boolean
+    /** Notebooks still in this browser's guest workspace, waiting to be kept. */
+    guestNotebooks: number
   }
 }
 
@@ -1097,6 +1099,8 @@ export function createApp(
       | Promise<{ sub: string; guest?: boolean } | null>
       | { sub: string; guest?: boolean }
       | null
+    /** The guest owner this browser carries, even while it is signed in. */
+    guestOwner?: (request: Request) => string | null
   } = {},
 ) {
   // The local server has one owner; a hosted worker passes the signed-in sub
@@ -1135,6 +1139,21 @@ export function createApp(
       )
     }
     await db.batch(statements)
+  }
+
+  /** How many notebooks this browser still holds as a guest, if any. */
+  async function guestNotebooks(
+    baseOwner: string,
+    guest: string | null,
+  ): Promise<number> {
+    if (!guest || guest === baseOwner) return 0
+    const row = await db
+      .prepare(
+        'SELECT COUNT(*) AS count FROM notebooks WHERE owner_sub = ? AND deleted_at = 0',
+      )
+      .bind(guest)
+      .first<{ count: number }>()
+    return row?.count ?? 0
   }
 
   /** Every notebook on this computer, oldest first, deleted ones left out. */
@@ -1258,8 +1277,21 @@ export function createApp(
     // For the local Node server (no auth), fall back to 'local'.
     const user = await options.getUser?.(c.req.raw)
     const baseOwner = user?.sub ?? fallbackBaseOwner
+    const guest = user?.guest === true
     c.set('baseOwner', baseOwner)
-    c.set('guest', user?.guest === true)
+    c.set('guest', guest)
+    // A signed-in browser can still be carrying the guest workspace it built
+    // before signing in; knowing how many notebooks it holds is what offers to
+    // keep them.
+    c.set(
+      'guestNotebooks',
+      guest
+        ? 0
+        : await guestNotebooks(
+            baseOwner,
+            options.guestOwner?.(c.req.raw) ?? null,
+          ),
+    )
     const notebook = await resolveNotebook(baseOwner, c.req.header('x-notebook'))
     c.set('notebook', notebook)
     c.set('owner', `${baseOwner}:${notebook.id}`)
@@ -1299,6 +1331,7 @@ export function createApp(
     notebook: Notebook,
     baseOwner: string,
     guest: boolean,
+    guestNotebooks: number,
   ) {
     const [
       subjects,
@@ -1454,12 +1487,12 @@ export function createApp(
         model: provider?.model ?? null,
       },
       // Only a workspace served with accounts has a sign-in or a sign-out.
-      account: { hosted: options.getUser !== undefined, guest },
+      account: { hosted: options.getUser !== undefined, guest, guestNotebooks },
     }
   }
 
   app.get('/api/data', async (c) =>
-    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest'))),
+    c.json(await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks'))),
   )
 
   /** Every notebook on this computer, what each holds, and the open one. */
@@ -1568,6 +1601,63 @@ export function createApp(
     })
   })
 
+  /**
+   * A visitor who built a workspace before signing in can keep it. Ids are
+   * primary keys for the whole database already, so nothing is copied or
+   * remapped: the rows only change owner, in one batch. Only this browser's
+   * guest workspace moves, and the account's own rows are never touched.
+   */
+  app.post('/api/account/claim', async (c) => {
+    if (c.get('guest'))
+      return c.json({ error: 'Sign in to keep these notebooks.' }, 401)
+    const baseOwner = c.get('baseOwner')
+    const guest = options.guestOwner?.(c.req.raw) ?? null
+    if (!guest || guest === baseOwner)
+      return c.json({ error: 'This browser has no guest notebooks to keep.' }, 400)
+    const books = await db
+      .prepare(
+        'SELECT id FROM notebooks WHERE owner_sub = ? AND deleted_at = 0 ORDER BY created_at ASC',
+      )
+      .bind(guest)
+      .all<{ id: string }>()
+    if (books.results.length === 0) return c.json({ moved: 0 })
+
+    const statements: SqlStatement[] = [
+      db
+        .prepare(
+          'UPDATE notebooks SET owner_sub = ? WHERE owner_sub = ? AND deleted_at = 0',
+        )
+        .bind(baseOwner, guest),
+      ...books.results.flatMap((book) =>
+        NOTEBOOK_TABLES.map((table) =>
+          db
+            .prepare(`UPDATE ${table} SET owner_sub = ? WHERE owner_sub = ?`)
+            .bind(scopedOwner(book.id, baseOwner), scopedOwner(book.id, guest)),
+        ),
+      ),
+    ]
+    // The class setup describes the work, not the machine, so it comes along
+    // unless the account already has one of its own.
+    const [mine, theirs] = await Promise.all([
+      db
+        .prepare('SELECT owner_sub FROM profiles WHERE owner_sub = ?')
+        .bind(baseOwner)
+        .first<{ owner_sub: string }>(),
+      db
+        .prepare('SELECT owner_sub FROM profiles WHERE owner_sub = ?')
+        .bind(guest)
+        .first<{ owner_sub: string }>(),
+    ])
+    if (!mine && theirs)
+      statements.push(
+        db
+          .prepare('UPDATE profiles SET owner_sub = ? WHERE owner_sub = ?')
+          .bind(baseOwner, guest),
+      )
+    await db.batch(statements)
+    return c.json({ moved: books.results.length })
+  })
+
   /** Every notebook the student owns, in one file they can keep. */
   app.get('/api/export', async (c) => {
     const profile = await readProfile(db, c.get('baseOwner'))
@@ -1576,7 +1666,7 @@ export function createApp(
     const parts = []
     for (const notebook of books) {
       const owner = scopedOwner(notebook.id, c.get('baseOwner'))
-      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'), c.get('guest'))
+      const data = await workspace(db, env, owner, notebook, c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks'))
       const days = await db
         .prepare(
           `SELECT ${dayLogColumns} FROM day_logs WHERE owner_sub = ? ORDER BY date ASC`,
@@ -1796,7 +1886,7 @@ export function createApp(
     return c.json({
       added,
       notebooks: await notebooks(c.get('baseOwner')),
-      workspace: await workspace(db, env, scopedOwner(current.id, c.get('baseOwner')), current, c.get('baseOwner'), c.get('guest')),
+      workspace: await workspace(db, env, scopedOwner(current.id, c.get('baseOwner')), current, c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks')),
     })
   })
 
@@ -2444,7 +2534,7 @@ export function createApp(
       added,
       skipped,
       notebooks: await notebooks(c.get('baseOwner')),
-      workspace: await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest')),
+      workspace: await workspace(db, env, c.get('owner'), c.get('notebook'), c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks')),
     })
   })
 
@@ -2475,7 +2565,7 @@ export function createApp(
         db.prepare(`DELETE FROM ${table} WHERE owner_sub = ?`).bind(owner),
       ),
     )
-    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks')))
   })
 
   /**
@@ -2647,7 +2737,7 @@ export function createApp(
       await db.batch(statements.slice(index, index + 40))
     }
 
-    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest')))
+    return c.json(await workspace(db, env, owner, c.get('notebook'), c.get('baseOwner'), c.get('guest'), c.get('guestNotebooks')))
   })
 
   app.post('/api/subjects', async (c) => {

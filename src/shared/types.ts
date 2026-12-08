@@ -396,6 +396,11 @@ export type WorkspaceData = {
    * Whether the workspace is served with accounts, and whether this visitor is
    * using it without one.
    */
-  account: { hosted: boolean; guest: boolean }
+  account: {
+    hosted: boolean
+    guest: boolean
+    /** Notebooks still held by this browser's guest workspace, if any. */
+    guestNotebooks: number
+  }
 }
 

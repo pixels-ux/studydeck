@@ -4,6 +4,7 @@ import { type Env } from '../server/env'
 import type { SqlDatabase } from '../server/sql'
 import {
   guestLimit,
+  guestOwner,
   guestWorkspaces,
   newGuest,
   pickViewer,
@@ -54,6 +55,9 @@ function build(env: WorkerEnv): Worker {
   } as any, {
     getUser: async (request: Request) =>
       pickViewer(await auth.getUser(request), request),
+    // Read even when signed in: the guest cookie survives sign-in, and that is
+    // the workspace this browser can still choose to keep.
+    guestOwner,
     // Writes are accepted only on the addresses this deployment answers on: the
     // site's own origin, plus the loopback names a local `wrangler dev` uses.
     hostAllowlist: new Set([

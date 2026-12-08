@@ -147,6 +147,35 @@ async function backupOf(db: SqlDatabase): Promise<ExportFile> {
   return (await response.json()) as ExportFile
 }
 
+/** One server, two accounts: what a guest signs in and brings a file to. */
+function accounts() {
+  const db = openDatabase(':memory:')
+  const app = createApp(db, {}, {
+    getUser: (request) => {
+      const sub = request.headers.get('x-test-user')
+      return sub ? { sub } : null
+    },
+  })
+  const call = (
+    sub: string,
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    notebook?: string,
+  ) =>
+    app.request(`http://localhost${path}`, {
+      method,
+      headers: {
+        Origin: 'http://localhost',
+        'Content-Type': 'application/json',
+        'x-test-user': sub,
+        ...(notebook ? { 'x-notebook': notebook } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  return { db, call }
+}
+
 /** A version 1 file: one notebook's data at the top level. */
 function asVersionOne(file: ExportFile): Record<string, unknown> {
   const part = file.notebooks[0]!
@@ -251,30 +280,7 @@ test('a backup read into another account brings its cards', async () => {
    * file back into the account. The notebook the file came from still holds its
    * id, so the copy cannot reuse it — and the copy's cards must be counted.
    */
-  const db = openDatabase(':memory:')
-  const app = createApp(db, {}, {
-    getUser: (request) => {
-      const sub = request.headers.get('x-test-user')
-      return sub ? { sub } : null
-    },
-  })
-  const call = (
-    sub: string,
-    path: string,
-    method = 'GET',
-    body?: unknown,
-    notebook?: string,
-  ) =>
-    app.request(`http://localhost${path}`, {
-      method,
-      headers: {
-        Origin: 'http://localhost',
-        'Content-Type': 'application/json',
-        'x-test-user': sub,
-        ...(notebook ? { 'x-notebook': notebook } : {}),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
+  const { db, call } = accounts()
 
   const made = (await (
     await call('guest-a', '/api/notebooks', 'POST', { name: 'Biology' })
@@ -367,6 +373,60 @@ test('a backup read into another account brings its cards', async () => {
     .all<{ note_id: string }>()
   expect(reviewed.results).toEqual([{ note_id: note.id }])
   expect(logged.results).toEqual([{ note_id: note.id }])
+})
+
+test('a backup with more ids than one lookup chunk still lands', async () => {
+  /*
+   * The collision check asks about the file's ids ninety at a time, so a file
+   * that holds more must still be read whole: 150 notes whose ids the workspace
+   * it came from is still using, every one of which needs a fresh id in the
+   * copy and its cards counted.
+   */
+  const { db, call } = accounts()
+  const made = (await (
+    await call('guest-a', '/api/notebooks', 'POST', { name: 'Biology' })
+  ).json()) as { notebook: { id: string } }
+  const owner = scopedOwner(made.notebook.id, 'guest-a')
+  const notes = 150
+  for (let index = 0; index < notes; index += 1)
+    await db
+      .prepare(
+        `INSERT INTO study_notes (id, owner_sub, title, body, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        `note-big-${index}`,
+        owner,
+        `Note ${index}`,
+        `Q: Question ${index}?\nA: Answer ${index}.`,
+        index,
+        index,
+      )
+      .run()
+  const file = (await (
+    await call('guest-a', '/api/export')
+  ).json()) as ExportFile
+
+  const answer = await call('user-b', '/api/import', 'POST', file)
+  expect(answer.status).toBe(200)
+  const added = (await answer.json()) as { added: { notes: number } }
+  expect(added.added.notes).toBe(notes)
+
+  const books = (await (await call('user-b', '/api/notebooks')).json()) as {
+    notebooks: { id: string; name: string }[]
+    summaries: Record<string, { cardsDue: number }>
+  }
+  const landed = books.notebooks.find((book) => book.name === 'Biology')
+  expect(landed?.id).not.toBe(made.notebook.id)
+  const copy = (await (
+    await call('user-b', '/api/data', 'GET', undefined, landed!.id)
+  ).json()) as WorkspaceData
+  expect(copy.notes).toHaveLength(notes)
+  const ids = new Set(copy.notes.map((note) => note.id))
+  expect(ids.size).toBe(notes)
+  // Not one id is the one the source workspace is still using.
+  expect(ids.has('note-big-0')).toBe(false)
+  expect(books.summaries[landed!.id]?.cardsDue).toBe(notes)
 })
 
 test('importing the same file twice adds nothing the second time', async () => {

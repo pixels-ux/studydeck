@@ -49,7 +49,11 @@ describe('the worker /guest route', () => {
     )
     expect(data.status).toBe(200)
     const body = (await data.json()) as WorkspaceData
-    expect(body.account).toEqual({ hosted: true, guest: true })
+    expect(body.account).toEqual({
+      hosted: true,
+      guest: true,
+      guestNotebooks: 0,
+    })
     expect(body.notebooks).toHaveLength(1)
   })
 

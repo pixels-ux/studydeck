@@ -38,6 +38,7 @@ describe('two signed-in users', () => {
     expect((await dataFor('user-alice')).account).toEqual({
       hosted: true,
       guest: false,
+      guestNotebooks: 0,
     })
 
     const local = createApp(openDatabase(':memory:'), {})
@@ -45,7 +46,11 @@ describe('two signed-in users', () => {
       headers: { Origin: 'http://localhost' },
     })
     const data = (await answer.json()) as WorkspaceData
-    expect(data.account).toEqual({ hosted: false, guest: false })
+    expect(data.account).toEqual({
+      hosted: false,
+      guest: false,
+      guestNotebooks: 0,
+    })
   })
 
   test('can work as a guest, and are told so', async () => {
@@ -56,7 +61,11 @@ describe('two signed-in users', () => {
       headers: { Origin: 'http://localhost' },
     })
     const data = (await answer.json()) as WorkspaceData
-    expect(data.account).toEqual({ hosted: true, guest: true })
+    expect(data.account).toEqual({
+      hosted: true,
+      guest: true,
+      guestNotebooks: 0,
+    })
     // A guest still gets a workspace of their own to write into.
     expect(data.notebooks).toHaveLength(1)
   })

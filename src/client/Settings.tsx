@@ -48,6 +48,9 @@ export default function Settings({
   const [copyError, setCopyError] = useState('')
   const [restoring, setRestoring] = useState('')
   const [notice, setNotice] = useState('')
+  const [claiming, setClaiming] = useState(false)
+  const [claimNotice, setClaimNotice] = useState('')
+  const [claimError, setClaimError] = useState('')
 
   const loadCopies = useCallback(async () => {
     try {
@@ -66,6 +69,30 @@ export default function Settings({
   useEffect(() => {
     void loadCopies()
   }, [loadCopies])
+
+  /** Moves the notebooks this browser built before signing in onto the account. */
+  async function claimGuest() {
+    setClaiming(true)
+    setClaimError('')
+    setClaimNotice('')
+    try {
+      const result = await api<{ moved: number }>('/api/account/claim', {
+        method: 'POST',
+      })
+      await refresh()
+      setClaimNotice(
+        result.moved === 1
+          ? 'Your guest notebook is now in this account.'
+          : `Moved ${result.moved} guest notebooks into this account.`,
+      )
+    } catch (e) {
+      setClaimError(
+        e instanceof Error ? e.message : 'Those notebooks could not be moved.',
+      )
+    } finally {
+      setClaiming(false)
+    }
+  }
 
   async function restoreCopy(copy: BackupEntry) {
     const when = writtenAt(copy.writtenAt)
@@ -290,6 +317,32 @@ export default function Settings({
             another device opens the same ones. Signing out leaves them here,
             waiting for the next sign-in.
           </p>
+          {data.account.guestNotebooks > 0 ? (
+            <>
+              <p className="muted">
+                The notebooks you made before signing in are still in this
+                browser. Keeping them puts them in your account too.
+              </p>
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={claiming}
+                  onClick={() => void claimGuest()}
+                >
+                  {claiming
+                    ? 'Moving…'
+                    : `Keep ${data.account.guestNotebooks} guest ${
+                        data.account.guestNotebooks === 1
+                          ? 'notebook'
+                          : 'notebooks'
+                      }`}
+                </button>
+              </div>
+            </>
+          ) : null}
+          {claimNotice ? <p className="fineprint">{claimNotice}</p> : null}
+          {claimError ? <p className="error">{claimError}</p> : null}
           {/* The auth route only accepts a form post, never a plain link. */}
           <form method="post" action="/auth/freebuff/signout">
             <input type="hidden" name="returnTo" value="/" />

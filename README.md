@@ -536,6 +536,30 @@ with the typecheck, the local build and the worker bundle
 (`.github/workflows/ci.yml`). CI needs no secrets: the worker dry-run only
 bundles.
 
+### Production smoke check
+
+`bun run smoke` checks a deployed site without touching anyone's notebooks: it
+asks for health, reads a two-card backup into a guest workspace it creates for
+the run, checks the cards were counted, then empties that workspace again.
+
+```sh
+bun run smoke                                      # the production site
+SMOKE_BASE_URL=https://preview.example bun run smoke
+```
+
+A notebook already on the site can be checked too. Its guest cookie is a
+credential, so it comes from the environment and is never committed:
+
+```sh
+SMOKE_GUEST_COOKIE='studydeck_guest=…' \
+SMOKE_NOTEBOOK=<notebook id> SMOKE_CARDS=1 bun run smoke
+```
+
+A fresh guest workspace is created on each run. Pass
+`SMOKE_THROWAWAY_COOKIE` to reuse one instead, which keeps the guest cap from
+filling with empty smoke workspaces. The script exits non-zero on the first
+failed check, so it can gate a deploy.
+
 ## License
 
 [MIT](LICENSE).

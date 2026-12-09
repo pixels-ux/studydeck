@@ -125,6 +125,9 @@ export default function Timetable() {
   const weekStart = addDays(weekStartOf(today), weekOffset * 7)
   const colorOf = (id: string | null) =>
     data.subjects.find((subject) => subject.id === id)?.color ?? '#5f6d5f'
+  // A subject the student typed in setup, not one from the NCERT list.
+  const isCustomSubject = (id: string | null) =>
+    data.subjects.some((subject) => subject.id === id && subject.isCustom)
 
   const columns: Column[] =
     plan === 'regular'
@@ -372,6 +375,7 @@ export default function Timetable() {
                     const end = Math.min(entry.endMin, DAY_END)
                     const layout = layouts.get(entry.id) ?? { lane: 0, lanes: 1 }
                     const color = colorOf(entry.subjectId)
+                    const custom = isCustomSubject(entry.subjectId)
                     const minutes = end - start
                     return (
                       <button
@@ -379,7 +383,7 @@ export default function Timetable() {
                         type="button"
                         title={`${entry.title} · ${fmtTime(entry.startMin)}–${fmtTime(
                           entry.endMin,
-                        )}${entry.room ? ` · ${entry.room}` : ''}`}
+                        )}${entry.room ? ` · ${entry.room}` : ''}${custom ? ' · marked custom' : ''}`}
                         className={`block block-${entry.kind}`}
                         style={{
                           top: `${((start - DAY_START) / (DAY_END - DAY_START)) * 100}%`,
@@ -394,7 +398,17 @@ export default function Timetable() {
                         {minutes >= 35 ? (
                           <span className="block-time">{fmtTime(entry.startMin)}</span>
                         ) : null}
-                        <span className="block-title">{entry.title}</span>
+                        <span className="block-title">
+                          {custom ? (
+                            <span
+                              className="block-mark"
+                              title="You added this subject"
+                            >
+                              ✱{' '}
+                            </span>
+                          ) : null}
+                          {entry.title}
+                        </span>
                         {minutes >= 55 && entry.room ? (
                           <span className="block-meta">{entry.room}</span>
                         ) : null}
@@ -409,6 +423,11 @@ export default function Timetable() {
         {weekOverflow ? (
           <p className="week-swipe muted small">
             Swipe sideways for the rest of the week.
+          </p>
+        ) : null}
+        {data.subjects.some((subject) => subject.isCustom) ? (
+          <p className="week-legend muted small">
+            ✱ One subject is marked custom. The rest come from the NCERT list.
           </p>
         ) : null}
         {plan === 'intensive' &&
@@ -707,6 +726,7 @@ function SubjectPanel() {
                 <span className="subject-main">
                   <strong>{subject.name}</strong>
                   <span className="muted">
+                    {subject.isCustom ? 'You added · ' : ''}
                     {subject.teacher || 'No teacher'} ·{' '}
                     {subject.examDate ? `Exam ${fmtDate(subject.examDate)}` : 'No exam date'}
                   </span>

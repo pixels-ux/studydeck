@@ -199,6 +199,11 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
     for (const name of chosen) if (!names.includes(name)) names.push(name)
     return names
   }, [curriculum, chosen])
+  const customNames = useMemo(
+    () => new Set(customSubjects.map((name) => name.toLowerCase())),
+    [customSubjects],
+  )
+  const isCustomSubject = (name: string) => customNames.has(name.toLowerCase())
 
   /** Adds a name the class list does not hold, chosen like any other subject. */
   function addCustomSubject() {
@@ -453,6 +458,9 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
                     onClick={() => toggleSubject(name)}
                   >
                     {name}
+                    {isCustomSubject(name) ? (
+                      <span className="tag-mark">custom</span>
+                    ) : null}
                   </button>
                 ))}
               </div>

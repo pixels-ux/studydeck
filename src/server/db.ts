@@ -47,6 +47,7 @@ const schema = [
     color TEXT NOT NULL,
     teacher TEXT NOT NULL DEFAULT '',
     exam_date TEXT NOT NULL DEFAULT '',
+    is_custom INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS subjects_owner ON subjects(owner_sub, created_at)`,
@@ -679,6 +680,7 @@ export type SubjectRow = {
   color: string
   teacher: string
   exam_date: string
+  is_custom: number
   created_at: number
 }
 export const mapSubject = (row: SubjectRow): Subject => ({
@@ -687,6 +689,7 @@ export const mapSubject = (row: SubjectRow): Subject => ({
   color: row.color,
   teacher: row.teacher,
   examDate: row.exam_date,
+  isCustom: row.is_custom === 1,
   createdAt: row.created_at,
 })
 

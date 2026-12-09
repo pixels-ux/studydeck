@@ -21,6 +21,9 @@ type Test = { id: string; name: string; date: string; subjects: string[] }
 
 const STEPS = ['Your class', 'Your day', 'Your tests', 'Your timetable']
 
+const MAX_CUSTOM_SUBJECTS = 20
+const MAX_CUSTOM_SUBJECT_LENGTH = 40
+
 const IMPORT_LABELS: Record<string, string> = {
   subjects: 'subject',
   entries: 'timetable block',
@@ -99,9 +102,25 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
     toTimeValue(existingCoaching?.endMin ?? 17 * 60 + 30),
   )
   const [studyHours, setStudyHours] = useState(existing?.studyHours ?? 3)
+  const [customSubject, setCustomSubject] = useState('')
+  const [customSubjects, setCustomSubjects] = useState<string[]>(
+    () =>
+      data.subjects
+        .filter((subject) => subject.isCustom)
+        .map((subject) => subject.name),
+  )
+  const [customSubjectError, setCustomSubjectError] = useState('')
   const [tests, setTests] = useState<Test[]>([
     { id: crypto.randomUUID(), name: 'Unit test', date: '', subjects: [] },
   ])
+  const [savedCustomSubjects, setSavedCustomSubjects] = useState<Record<string, { name: string; color: string; teacher: string; examDate: string }>>(
+    () =>
+      Object.fromEntries(
+        data.subjects
+          .filter((subject) => subject.isCustom)
+          .map((subject) => [subject.name, subject]),
+      ),
+  )
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -188,6 +207,28 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
     for (const name of chosen) if (!names.includes(name)) names.push(name)
     return names
   }, [curriculum, chosen])
+
+  /** Adds a name the class list does not hold, chosen like any other subject. */
+  function addCustomSubject() {
+    const name = customSubject.trim()
+    if (!name) return
+    if (chosen.some((subject) => subject.toLowerCase() === name.toLowerCase())) {
+      setCustomSubjectError(`“${name}” is already in your subjects.`)
+      return
+    }
+    if (customSubjects.length >= MAX_CUSTOM_SUBJECTS) {
+      setCustomSubjectError(`You can add ${MAX_CUSTOM_SUBJECTS} custom subjects.`)
+      return
+    }
+    setSavedCustomSubjects((current) => ({
+      ...current,
+      [name]: { name, color: '#5f6d5f', teacher: '', examDate: '' },
+    }))
+    setChosen((current) => [...current, name])
+    setCustomSubjects((current) => [...current, name])
+    setCustomSubject('')
+    setCustomSubjectError('')
+  }
 
   const parsed = useMemo(() => parseTimetable(timetableText), [timetableText])
   const coachingStartMin = parseTimeValue(coachingStart)
@@ -317,6 +358,7 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
         buildSetupPayload({
           classLevel,
           subjectNames: chosen,
+          customSubjects,
           days,
           periods: parsed.periods,
           coaching: coachingOn
@@ -425,6 +467,38 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
                     {name}
                   </button>
                 ))}
+              </div>
+              <div className="custom-subject-form">
+                <label className="field">
+                  <span>Add a custom subject you don’t see above</span>
+                  <div className="custom-subject-row">
+                    <input
+                      type="text"
+                      value={customSubject}
+                      maxLength={MAX_CUSTOM_SUBJECT_LENGTH}
+                      placeholder="for example Economics (if not shown)"
+                      onChange={(event) => {
+                        setCustomSubject(event.target.value)
+                        setCustomSubjectError('')
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn primary small"
+                      disabled={
+                        !customSubject.trim() ||
+                        customSubjects.length >= MAX_CUSTOM_SUBJECTS ||
+                        busy
+                      }
+                      onClick={addCustomSubject}
+                    >
+                      Add
+                    </button>
+                  </div>
+                </label>
+                {customSubjectError ? (
+                  <p className="error small">{customSubjectError}</p>
+                ) : null}
               </div>
             </>
           )}

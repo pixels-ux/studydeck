@@ -14,6 +14,7 @@ const subject = (id: string, name: string, examDate: string): Subject => ({
   teacher: '',
   examDate,
   createdAt: 0,
+  isCustom: false,
 })
 
 /** Health rows with exactly the chapters and exam distance a test wants. */

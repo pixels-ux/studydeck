@@ -27,6 +27,7 @@ const subject = (id: string, name: string, examDate = ''): Subject => ({
   teacher: '',
   examDate,
   createdAt: 0,
+  isCustom: false,
 })
 
 const task = (

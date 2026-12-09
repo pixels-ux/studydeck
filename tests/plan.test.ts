@@ -8,8 +8,8 @@ import type { Entry, Subject, SyllabusTick } from '../src/shared/types'
 const today = todayISO()
 
 const subjects: Subject[] = [
-  { id: 'maths', name: 'Mathematics', color: '#3f6b52', teacher: '', examDate: addDays(today, 10), createdAt: 1 },
-  { id: 'science', name: 'Science', color: '#6a7f3f', teacher: '', examDate: addDays(today, 4), createdAt: 2 },
+  { id: 'maths', name: 'Mathematics', color: '#3f6b52', teacher: '', examDate: addDays(today, 10), createdAt: 1, isCustom: false },
+  { id: 'science', name: 'Science', color: '#6a7f3f', teacher: '', examDate: addDays(today, 4), createdAt: 2, isCustom: false },
 ]
 
 const school: Entry[] = [0, 1, 2, 3, 4].map((day) => ({
@@ -126,9 +126,9 @@ test('no exam dates means a clear message instead of a plan', () => {
 test('the plan shares the week out by the health page score, not exam order alone', () => {
   // English has the next exam but every chapter ticked, so it scores nothing.
   const list: Subject[] = [
-    { id: 'eng', name: 'English', color: '#40607a', teacher: '', examDate: addDays(today, 3), createdAt: 3 },
-    { id: 'sci', name: 'Science', color: '#6a7f3f', teacher: '', examDate: addDays(today, 10), createdAt: 2 },
-    { id: 'math', name: 'Mathematics', color: '#3f6b52', teacher: '', examDate: addDays(today, 21), createdAt: 1 },
+    { id: 'eng', name: 'English', color: '#40607a', teacher: '', examDate: addDays(today, 3), createdAt: 3, isCustom: false },
+    { id: 'sci', name: 'Science', color: '#6a7f3f', teacher: '', examDate: addDays(today, 10), createdAt: 2, isCustom: false },
+    { id: 'math', name: 'Mathematics', color: '#3f6b52', teacher: '', examDate: addDays(today, 21), createdAt: 1, isCustom: false },
   ]
   const health = healthFor(list, [
     ...unitsFor(10, 'English').map((chapter) => ({ subjectId: 'eng', chapter })),
@@ -171,8 +171,8 @@ test('missed flashcards give a subject the slots when its chapters are ticked', 
   // Two subjects with no chapter list and the same exam: only the mistakes
   // make one of them worth time.
   const list: Subject[] = [
-    { id: 'astro', name: 'Astronomy', color: '#3f6b52', teacher: '', examDate: addDays(today, 14), createdAt: 1 },
-    { id: 'geo', name: 'Geology', color: '#6a7f3f', teacher: '', examDate: addDays(today, 14), createdAt: 2 },
+    { id: 'astro', name: 'Astronomy', color: '#3f6b52', teacher: '', examDate: addDays(today, 14), createdAt: 1, isCustom: false },
+    { id: 'geo', name: 'Geology', color: '#6a7f3f', teacher: '', examDate: addDays(today, 14), createdAt: 2, isCustom: false },
   ]
   const health = healthFor(list, [], today, [{ subjectId: 'astro', cards: 2 }])
   expect(health[0]!.subject.id).toBe('astro')

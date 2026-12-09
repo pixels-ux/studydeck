@@ -13,6 +13,7 @@ const subject = (id: string, name: string, examDate = ''): Subject => ({
   teacher: '',
   examDate,
   createdAt: 0,
+  isCustom: false,
 })
 
 /** Local noon on a day, so a whole number of days separates it from today. */

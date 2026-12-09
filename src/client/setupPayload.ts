@@ -15,6 +15,8 @@ export type SetupDraft = {
   classLevel: number
   /** Chosen subjects, in the order the student picked them. */
   subjectNames: string[]
+  /** Names the student typed in, which the class list does not hold. */
+  customSubjects?: string[]
   days: number[]
   /** The student's real school timetable, one period per line in the wizard. */
   periods: TimetablePeriod[]
@@ -56,12 +58,16 @@ export function buildSetupPayload(draft: SetupDraft): SetupPayload {
     named,
     draft.tests.map((test) => ({ date: test.date, subjectNames: test.subjects })),
   )
+  const customNames = new Set(
+    (draft.customSubjects ?? []).map((name) => name.toLowerCase()),
+  )
   const subjects = named.map(({ key, name }) => ({
     key,
     name,
     color: colors.get(name) ?? '#5f6d5f',
     teacher: '',
     examDate: examDates[key] ?? '',
+    isCustom: customNames.has(name.toLowerCase()),
   }))
 
   const regular: EntryInput[] = []
@@ -103,6 +109,7 @@ export function buildSetupPayload(draft: SetupDraft): SetupPayload {
     teacher: subject.teacher,
     examDate: subject.examDate,
     createdAt: index,
+    isCustom: customNames.has(subject.name.toLowerCase()),
   }))
   const planEntries: Entry[] = regular.map((entry, index) => ({
     ...entry,

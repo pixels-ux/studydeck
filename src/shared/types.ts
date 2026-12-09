@@ -9,6 +9,7 @@ export type Subject = {
   teacher: string
   /** YYYY-MM-DD, empty when no exam is scheduled. */
   examDate: string
+  isCustom: boolean
   createdAt: number
 }
 

@@ -12,6 +12,7 @@ const subject = (id: string, name: string): Subject => ({
   teacher: '',
   examDate: '',
   createdAt: 0,
+  isCustom: false,
 })
 
 const subjects = [subject('maths', 'Mathematics'), subject('science', 'Science')]

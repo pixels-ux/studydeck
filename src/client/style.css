@@ -1329,6 +1329,22 @@ code {
   gap: 12px;
 }
 
+.custom-subject-form {
+  margin-top: 14px;
+  border-top: 1px dashed var(--line);
+  padding-top: 12px;
+}
+
+.custom-subject-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.custom-subject-row input {
+  flex: 1;
+}
+
 .form-actions {
   display: flex;
   gap: 8px;

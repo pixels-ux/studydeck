@@ -1382,7 +1382,7 @@ export function createApp(
     ] = await Promise.all([
       db
         .prepare(
-          'SELECT id, name, color, teacher, exam_date, created_at FROM subjects WHERE owner_sub = ? ORDER BY created_at ASC',
+          'SELECT id, name, color, teacher, exam_date, is_custom, created_at FROM subjects WHERE owner_sub = ? ORDER BY created_at ASC',
         )
         .bind(owner)
         .all<SubjectRow>(),
@@ -2703,14 +2703,14 @@ export function createApp(
     )
       return invalid()
 
-    const parsedSubjects: { key: string; input: SubjectInput }[] = []
+    const parsedSubjects: { key: string; input: SubjectInput; isCustom: boolean }[] = []
     for (const item of subjectList) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return invalid()
       const record = item as Record<string, unknown>
       const key = identifier(record.key)
       const input = parseSubject(record)
       if (!key || !input) return invalid()
-      parsedSubjects.push({ key, input })
+      parsedSubjects.push({ key, input, isCustom: record.isCustom === true })
     }
 
     const regularInputs: EntryInput[] = []
@@ -2745,12 +2745,13 @@ export function createApp(
         subjectStatements.push(
           db
             .prepare(
-              'UPDATE subjects SET color = ?, teacher = ?, exam_date = ? WHERE id = ? AND owner_sub = ?',
+              'UPDATE subjects SET color = ?, teacher = ?, exam_date = ?, is_custom = ? WHERE id = ? AND owner_sub = ?',
             )
             .bind(
               subject.input.color,
               subject.input.teacher,
               subject.input.examDate,
+              subject.isCustom ? 1 : 0,
               match,
               owner,
             ),
@@ -2761,7 +2762,7 @@ export function createApp(
         subjectStatements.push(
           db
             .prepare(
-              'INSERT INTO subjects (id, owner_sub, name, color, teacher, exam_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO subjects (id, owner_sub, name, color, teacher, exam_date, is_custom, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
             )
             .bind(
               id,
@@ -2770,6 +2771,7 @@ export function createApp(
               subject.input.color,
               subject.input.teacher,
               subject.input.examDate,
+              subject.isCustom ? 1 : 0,
               now,
             ),
         )
@@ -4647,7 +4649,7 @@ export function createApp(
     const owner = c.get('owner')
     const [subjects, syllabus, tasks, profileRow] = await Promise.all([
       db
-        .prepare('SELECT id, name, color, teacher, exam_date, created_at FROM subjects WHERE owner_sub = ? ORDER BY created_at ASC')
+        .prepare('SELECT id, name, color, teacher, exam_date, is_custom, created_at FROM subjects WHERE owner_sub = ? ORDER BY created_at ASC')
         .bind(owner)
         .all<SubjectRow>(),
       db

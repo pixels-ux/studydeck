@@ -20,6 +20,7 @@ function workspace(overrides: Partial<WorkspaceData> = {}): WorkspaceData {
         teacher: '',
         examDate: '',
         createdAt: 0,
+        isCustom: false,
       },
     ],
     entries: [],

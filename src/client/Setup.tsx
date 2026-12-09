@@ -113,14 +113,6 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
   const [tests, setTests] = useState<Test[]>([
     { id: crypto.randomUUID(), name: 'Unit test', date: '', subjects: [] },
   ])
-  const [savedCustomSubjects, setSavedCustomSubjects] = useState<Record<string, { name: string; color: string; teacher: string; examDate: string }>>(
-    () =>
-      Object.fromEntries(
-        data.subjects
-          .filter((subject) => subject.isCustom)
-          .map((subject) => [subject.name, subject]),
-      ),
-  )
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -220,10 +212,6 @@ export default function Setup({ onDone }: { onDone?: () => void }) {
       setCustomSubjectError(`You can add ${MAX_CUSTOM_SUBJECTS} custom subjects.`)
       return
     }
-    setSavedCustomSubjects((current) => ({
-      ...current,
-      [name]: { name, color: '#5f6d5f', teacher: '', examDate: '' },
-    }))
     setChosen((current) => [...current, name])
     setCustomSubjects((current) => [...current, name])
     setCustomSubject('')

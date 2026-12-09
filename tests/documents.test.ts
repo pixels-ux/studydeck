@@ -180,7 +180,7 @@ test('a PDF with a text layer is read, not guessed', async () => {
 
 test('a real PowerPoint deck gives its slide text', async () => {
   const deck = await realDeck(['Hello from a real deck', 'Second slide'])
-  const text = await extractDocument(deck, 'pptx', 'slide.pptx')
+  const text = await extractDocument(deck, 'pptx')
   expect(text).toBe('Hello from a real deck\n\nSecond slide')
 })
 

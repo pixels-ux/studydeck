@@ -55,7 +55,7 @@ import {
   type BackupStore,
 } from './backups.ts'
 import type { Env } from './env'
-import { documentKind, extractDocument } from './extract.ts'
+import { UnreadableDeckError, documentKind, extractDocument } from './extract.ts'
 import { calendarFileName, timetableFile } from './ics.ts'
 import {
   buildSemanticIndex,
@@ -4035,19 +4035,10 @@ export function createApp(
 
     let text: string
     try {
-      text = await extractDocument(bytes, kind, name)
+      text = await extractDocument(bytes, kind)
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : typeof error === 'string'
-            ? error
-            : 'unknown'
-      if (message.toLowerCase().startsWith('that file is not a readable powerpoint')) {
-        return c.json(
-          { error: message },
-          400,
-        )
+      if (error instanceof UnreadableDeckError) {
+        return c.json({ error: error.message }, 400)
       }
       return c.json(
         {

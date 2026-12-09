@@ -2576,6 +2576,26 @@ a.btn {
   margin-bottom: 14px;
 }
 
+.github-add {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 12px 13px;
+}
+
+.github-add-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.github-add p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .source-body {
   min-height: 180px;
   resize: vertical;

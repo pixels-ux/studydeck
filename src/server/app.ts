@@ -4026,14 +4026,29 @@ export function createApp(
       )
     if (!kind)
       return c.json(
-        { error: 'Choose a PDF, a .docx file or a plain text file.' },
+        {
+          error:
+            'Choose a PDF, a PowerPoint deck (.pptx), a .docx file or a plain text file.',
+        },
         400,
       )
 
     let text: string
     try {
-      text = await extractDocument(bytes, kind)
-    } catch {
+      text = await extractDocument(bytes, kind, name)
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : 'unknown'
+      if (message.toLowerCase().startsWith('that file is not a readable powerpoint')) {
+        return c.json(
+          { error: message },
+          400,
+        )
+      }
       return c.json(
         {
           error:

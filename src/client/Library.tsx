@@ -1,5 +1,8 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { unitsFor } from '../shared/curriculum'
+import { rawFileUrl, repoName } from '../shared/github'
+
+type ExtractedFile = { text?: string; characters?: number; truncated?: boolean }
 import type {
   Citation,
   LibraryMessage,
@@ -112,6 +115,10 @@ export default function Library({
   const [draft, setDraft] = useState<SourceInput>(emptyDraft)
   const [saving, setSaving] = useState(false)
   const [extracting, setExtracting] = useState(false)
+  const [repoLink, setRepoLink] = useState('')
+  const [repoBranch, setRepoBranch] = useState('')
+  const [repoPath, setRepoPath] = useState('')
+  const [readingRepo, setReadingRepo] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [question, setQuestion] = useState('')
@@ -217,50 +224,59 @@ export default function Library({
           )
           .slice(0, 5)
 
+  /** The server opens the file, so PDF, Word and PowerPoint read the same way. */
+  async function extractFile(name: string, body: Blob | ArrayBuffer, type: string) {
+    const response = await fetch(
+      `/api/library/extract?name=${encodeURIComponent(name)}`,
+      { method: 'POST', headers: { 'Content-Type': type }, body },
+    )
+    const payload = (await response.json().catch(() => null)) as
+      | (ExtractedFile & { error?: string })
+      | null
+    if (!response.ok)
+      throw new Error(payload?.error ?? 'That file could not be read.')
+    return payload ?? {}
+  }
+
+  /** The words go in the box, ready to add. Nothing is saved until Add. */
+  function fillDraft(name: string, origin: string, payload: ExtractedFile) {
+    const stem = name.replace(/\.[^.]+$/, '').slice(0, 120)
+    setAdding(true)
+    setDraft((current) => {
+      // A title the student typed is kept. A title that only came from the last
+      // file is replaced, so reading a second file does not keep the old name.
+      const fromLastFile =
+        current.title === (current.origin.split('/').pop() ?? '').replace(/\.[^.]+$/, '').slice(0, 120)
+      return {
+        ...current,
+        title: current.title && !fromLastFile ? current.title : stem,
+        origin: origin.slice(0, 120),
+        body: payload.text ?? '',
+      }
+    })
+    if (payload.truncated)
+      setNotice(
+        `That file holds ${(payload.characters ?? 0).toLocaleString()} characters. The library takes ${MAX_CHARS.toLocaleString()} per item, so split it into chapters. The first part is in the box, ready to edit.`,
+      )
+  }
+
   async function pickFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
     setError('')
     setNotice('')
-    const name = file.name.toLowerCase()
-    const document = /\.(pdf|docx?|txt|md|markdown|csv)$/.test(name)
-      ? /\.[^.]+$/.exec(name)![0]
-      : ''
+    const extension = /\.[^.]+$/.exec(file.name.toLowerCase())?.[0] ?? ''
 
-    if (document === '.pdf' || document === '.docx' || document === '.doc') {
+    if (['.pdf', '.docx', '.doc', '.pptx'].includes(extension)) {
       setExtracting(true)
       try {
-        const response = await fetch(
-          `/api/library/extract?name=${encodeURIComponent(file.name)}`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': file.type || 'application/octet-stream',
-            },
-            body: file,
-          },
+        const payload = await extractFile(
+          file.name,
+          file,
+          file.type || 'application/octet-stream',
         )
-        const payload = (await response.json().catch(() => null)) as {
-          text?: string
-          characters?: number
-          truncated?: boolean
-          error?: string
-        } | null
-        if (!response.ok)
-          throw new Error(payload?.error ?? 'That file could not be read.')
-        setAdding(true)
-        setDraft((current) => ({
-          ...current,
-          title:
-            current.title || file.name.replace(/\.[^.]+$/, '').slice(0, 120),
-          origin: file.name.slice(0, 120),
-          body: payload?.text ?? '',
-        }))
-        if (payload?.truncated)
-          setNotice(
-            `That file holds ${(payload.characters ?? 0).toLocaleString()} characters. The library takes ${MAX_CHARS.toLocaleString()} per item, so split it into chapters. The first part is in the box, ready to edit.`,
-          )
+        fillDraft(file.name, file.name, payload)
       } catch (e) {
         setError(e instanceof Error ? e.message : 'That file could not be read.')
       } finally {
@@ -277,15 +293,55 @@ export default function Library({
         )
         return
       }
-      setAdding(true)
-      setDraft((current) => ({
-        ...current,
-        title: current.title || file.name.replace(/\.[^.]+$/, '').slice(0, 120),
-        origin: file.name.slice(0, 120),
-        body: text,
-      }))
+      fillDraft(file.name, file.name, { text })
     } catch {
-      setError('That file could not be read. Choose a PDF, .docx, .txt or .md file.')
+      setError(
+        'That file could not be read. Choose a PDF, .pptx, .docx, .txt or .md file.',
+      )
+    }
+  }
+
+  /**
+   * A file in a public repo, read the same way as a picked file: the words
+   * arrive in the box and nothing is saved until Add to library.
+   */
+  async function readFromGitHub() {
+    const repo = repoName(repoLink)
+    const path = repoPath.trim().replace(/^\/+/, '')
+    if (!repo) {
+      setError('Write the repo as owner/repo, for example ncert-textbooks/class-10.')
+      return
+    }
+    if (!path) {
+      setError('Write the path of the file in the repo, for example science/chapter-6.md.')
+      return
+    }
+    const name = path.split('/').pop() ?? path
+    setReadingRepo(true)
+    setError('')
+    setNotice('')
+    try {
+      // With no branch typed, HEAD is the repo's own default branch.
+      const response = await fetch(rawFileUrl(repo, path, repoBranch.trim()))
+      if (response.status === 404)
+        throw new Error(
+          'That file was not found. Check the repo name and the path, and that the repo is public.',
+        )
+      if (!response.ok) throw new Error('GitHub did not send that file. Try again.')
+      const payload = await extractFile(
+        name,
+        await response.arrayBuffer(),
+        'application/octet-stream',
+      )
+      fillDraft(name, `${repo}/${path}`, payload)
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'That file could not be read from GitHub.',
+      )
+    } finally {
+      setReadingRepo(false)
     }
   }
 
@@ -645,15 +701,59 @@ export default function Library({
                 <span>
                   {extracting
                     ? 'Reading that file…'
-                    : 'A file: PDF, Word (.docx), .txt or .md, optional'}
+                    : 'A file: PDF, Word (.docx), PowerPoint (.pptx) or .txt/.md'}
                 </span>
                 <input
                   type="file"
-                  accept=".pdf,.docx,.txt,.md,.markdown,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                  accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.csv,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/markdown"
                   disabled={extracting}
                   onChange={(event) => void pickFile(event)}
                 />
               </label>
+              <div className="github-add">
+                <span className="github-add-title">Add from GitHub</span>
+                <p className="muted">
+                  A file in a public repo. Paste the repo and the path, and the
+                  words land in the box below.
+                </p>
+                <label className="field">
+                  <span>Public repo</span>
+                  <input
+                    value={repoLink}
+                    maxLength={200}
+                    placeholder="owner/repo"
+                    onChange={(event) => setRepoLink(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Branch (optional)</span>
+                  <input
+                    value={repoBranch}
+                    maxLength={200}
+                    placeholder="Leave empty for the default branch"
+                    onChange={(event) => setRepoBranch(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>File path</span>
+                  <input
+                    value={repoPath}
+                    maxLength={400}
+                    placeholder="notes/chapter-6.md"
+                    onChange={(event) => setRepoPath(event.target.value)}
+                  />
+                </label>
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    disabled={readingRepo}
+                    onClick={() => void readFromGitHub()}
+                  >
+                    {readingRepo ? 'Reading that file…' : 'Read that file'}
+                  </button>
+                </div>
+              </div>
               <label className="field">
                 <span>Material</span>
                 <textarea
